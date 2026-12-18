@@ -1,8 +1,14 @@
 # Video Downloader + Browser Extension (v1.0.0)
 
+[English](#english) | [Türkçe](#türkçe)
+
+---
+
+## English
+
 A desktop video/audio downloader powered by `yt-dlp` and `CustomTkinter`, paired with an IDM-style Manifest V3 browser extension for one-click downloads from YouTube, YouTube Shorts, TikTok, Instagram, and 1000+ supported sites.
 
-## Features
+### Features
 - **Multi-platform support:** YouTube, YouTube Shorts, TikTok, Instagram, and 1000+ `yt-dlp` supported sites.
 - **Format & quality options:** MP4 (`Best`, `2160p (4K)`, `1440p`, `1080p`, `720p`, `480p`, `360p`) and MP3 (192 kbps audio extraction with embedded metadata).
 - **Subtitles & metadata preview:** Optional TR/EN subtitle download and non-blocking pre-download preview (title, uploader, duration, max resolution, or playlist item count).
@@ -15,44 +21,38 @@ A desktop video/audio downloader powered by `yt-dlp` and `CustomTkinter`, paired
 - **Playlist support:** Optional full playlist download with `[index/total]` progress tracking.
 - **In-app `yt-dlp` updater:** One-click engine update from the app header.
 
----
+### Installation
 
-## Installation
-
-### Prerequisites
+**Prerequisites**
 - **Python 3.10+**
 - **FFmpeg** (required for 1080p+ video/audio merging, MP3 conversion, and metadata embedding)
   - Windows: `winget install Gyan.FFmpeg`
   - macOS: `brew install ffmpeg`
   - Linux (Ubuntu/Debian): `sudo apt install ffmpeg`
 
-### Windows
+**Windows**
 1. Clone or download this repository.
 2. Double-click `setup.bat` (checks Python 3.10+, creates `.venv`, and installs dependencies).
 3. Double-click `baslat.bat` to launch the app.
 
-### macOS / Linux
+**macOS / Linux**
 ```bash
 chmod +x setup.sh run.sh
 ./setup.sh
 ./run.sh
 ```
 
----
-
-## Installing the Browser Extension (Chrome / Edge / Brave)
+### Installing the Browser Extension (Chrome / Edge / Brave)
 1. Open `chrome://extensions` (or `edge://extensions`).
 2. Enable **Developer mode** in the top-right corner.
 3. Click **Load unpacked** and select the `browser-extension` folder.
 4. Keep the desktop app running; the extension popup will show **Connected**.
 
----
-
-## Contributing & Development
+### Contributing & Development
 
 Contributions, bug reports, and feature PRs are welcome!
 
-### Project Structure
+**Project Structure**
 ```text
 video-downloader/
 ├── app.py                  # CustomTkinter desktop GUI, queue, and settings persistence
@@ -65,7 +65,7 @@ video-downloader/
 └── setup.sh / run.sh       # macOS / Linux setup & launcher scripts
 ```
 
-### Development Setup
+**Development Setup & Tests**
 ```bash
 git clone https://github.com/mhmtcanaykn/video-downloader.git
 cd video-downloader
@@ -73,54 +73,142 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate
 # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-python app.py
-```
 
-### Running Tests & Checks
-```bash
+# Run app
+python app.py
+
 # Run unit tests
 python -m unittest discover -s tests -v
 
-# Syntax check (Python)
+# Syntax checks
 python -m py_compile app.py bridge.py downloader.py tests/test_core.py
-
-# Syntax check (Browser extension JS, requires Node.js)
 node --check browser-extension/background.js
 node --check browser-extension/content.js
 node --check browser-extension/popup.js
 ```
 
-### Pull Request Workflow
+**Pull Request Workflow**
 1. Fork the repository and create a feature branch: `git checkout -b feat/your-feature`.
 2. Keep UI logic in `app.py`, download/network logic in `downloader.py`, and HTTP bridge logic in `bridge.py`.
-3. Add or update unit tests in `tests/test_core.py` for any logic or bridge changes.
-4. Run the test suite and verify the extension loads cleanly in `chrome://extensions`.
+3. Add or update unit tests in `tests/test_core.py` for logic or bridge changes.
+4. Run tests and verify the extension loads cleanly in `chrome://extensions`.
 5. Open a Pull Request describing the change and how you tested it.
 
-### Ideas / Roadmap (Good First Contributions)
+**Roadmap / Good First Contributions**
 - Time-range clipping (`--download-sections`) for downloading specific segments.
 - Editing-friendly export presets (H.264 + AAC `.mp4`, `.wav`, MP3 bitrate selector).
-- Visual queue management (reorder/remove individual items) and download history tab.
+- Visual queue management (reorder/remove items) and download history tab.
 - Parallel downloads and bandwidth rate limiting.
 - System tray minimization (`pystray`) and optional clipboard monitoring.
 - Automated `.exe` releases via GitHub Actions.
 
----
-
-## Building a Standalone `.exe` (Windows - Optional)
+### Building a Standalone `.exe` (Windows - Optional)
 ```powershell
 .\.venv\Scripts\pip.exe install pyinstaller
 .\.venv\Scripts\pyinstaller.exe --noconsole --onefile --name VideoIndirici --icon assets\icon.ico --add-data "assets;assets" --collect-all customtkinter app.py
 ```
-The executable is generated at `dist\VideoIndirici.exe`.
 
-## Updating `yt-dlp`
+### Updating `yt-dlp`
 Use the `yt-dlp ↻` button in the app header, or run:
 ```powershell
 .\.venv\Scripts\pip.exe install -U yt-dlp
 ```
 
-## Disclaimer & License
-This software is intended for personal use with content you own or have permission to download. Please respect platform terms of service and copyright laws.
+### Disclaimer & License
+For personal use with content you own or have permission to download. Please respect platform terms of service and copyright laws. Licensed under the [MIT License](LICENSE).
 
-Licensed under the [MIT License](LICENSE).
+---
+
+## Türkçe
+
+`yt-dlp` ve `CustomTkinter` tabanlı masaüstü video/ses indirici ile YouTube, YouTube Shorts, TikTok, Instagram ve desteklenen 1000+ siteden tek tıkla indirme sağlayan IDM benzeri Manifest V3 tarayıcı eklentisi.
+
+### Özellikler
+- **Çoklu platform:** YouTube, YouTube Shorts, TikTok, Instagram ve `yt-dlp` destekli 1000+ site.
+- **Format ve kalite:** MP4 (`En İyi`, `2160p (4K)`, `1440p`, `1080p`, `720p`, `480p`, `360p`) ve MP3 (192 kbps ses çıkarma + metadata gömme).
+- **Altyazı & Önizleme:** İsteğe bağlı TR/EN altyazı indirme ve indirmeden önce başlık, kanal, süre, maksimum çözünürlük veya playlist öğe sayısı önizlemesi (**Bilgi**).
+- **Tarayıcı çerezleri:** Giriş veya yaş doğrulaması isteyen içerikler için Chrome, Edge, Brave ve Firefox çerez desteği.
+- **Tarayıcı eklentisi (Chrome / Edge / Brave):**
+  - Desteklenen video sayfalarında ve büyük `<video>` oynatıcılarında sağ altta yüzen **⬇ İndir** butonu (debounced `MutationObserver`, polling yok).
+  - Ağ trafiğinden doğrudan `.mp4`, `.webm`, `.m3u8` (HLS) ve `.mpd` (DASH) akışlarını `Referer` + `User-Agent` ile yakalar (`chrome.storage.session` kalıcı).
+  - Tek tıkla yerel masaüstü köprüsüne (`127.0.0.1:47892`, yalnızca tarayıcı eklenti origin'lerine açık) gönderir.
+- **Kuyruk & Kalıcı Ayarlar:** İndirme sürerken hem masaüstünden hem eklentiden kuyruğa ekleme; klasör, format, kalite, çerez, playlist ve altyazı ayarları otomatik kaydedilir.
+- **Playlist desteği:** İsteğe bağlı tüm oynatma listesini `[index/toplam]` ilerleme sayacıyla indirme.
+- **Uygulama içi güncelleme:** Üst çubuktan tek tıkla `yt-dlp` güncelleme.
+
+### Kurulum
+
+**Gereksinimler**
+- **Python 3.10+**
+- **FFmpeg** (1080p+ video/ses birleştirme, MP3 dönüştürme ve metadata gömme için)
+  - Windows: `winget install Gyan.FFmpeg`
+  - macOS: `brew install ffmpeg`
+  - Linux (Ubuntu/Debian): `sudo apt install ffmpeg`
+
+**Windows**
+1. Depoyu klonlayın veya ZIP olarak indirin.
+2. `setup.bat` dosyasına çift tıklayın (Python 3.10+ kontrolü yapar, `.venv` kurar ve paketleri yükler).
+3. `baslat.bat` dosyasına çift tıklayıp uygulamayı başlatın.
+
+**macOS / Linux**
+```bash
+chmod +x setup.sh run.sh
+./setup.sh
+./run.sh
+```
+
+### Tarayıcı Eklentisini Yükleme (Chrome / Edge / Brave)
+1. Tarayıcıda `chrome://extensions` (Edge için `edge://extensions`) adresini açın.
+2. Sağ üstten **Geliştirici modu (Developer mode)** seçeneğini açın.
+3. **Paketi açılmış öğe yükle (Load unpacked)** butonuna tıklayın ve `browser-extension` klasörünü seçin.
+4. Masaüstü uygulamasını açık tutun; eklenti simgesi **Masaüstü Bağlı** gösterecektir.
+
+### Katkı Sağlama ve Geliştirme
+
+Katkılar, hata bildirimleri ve özellik Pull Request'leri memnuniyetle karşılanır.
+
+**Geliştirme Kurulumu ve Testler**
+```bash
+git clone https://github.com/mhmtcanaykn/video-downloader.git
+cd video-downloader
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+
+# Uygulamayı çalıştır
+python app.py
+
+# Birim testlerini çalıştır
+python -m unittest discover -s tests -v
+```
+
+**Pull Request Akışı**
+1. Depoyu fork'layın ve yeni bir dal oluşturun: `git checkout -b feat/ozellik-adi`.
+2. Arayüz mantığını `app.py`, indirme/ağ mantığını `downloader.py`, HTTP köprü mantığını `bridge.py` içinde tutun.
+3. Mantık veya köprü değişiklikleri için `tests/test_core.py` dosyasına birim testi ekleyin.
+4. Testleri çalıştırın ve eklentinin `chrome://extensions` üzerinde hatasız yüklendiğini doğrulayın.
+5. Değişikliği ve nasıl test ettiğinizi açıklayan bir Pull Request açın.
+
+**Yol Haritası / Katkı Fikirleri**
+- Zaman aralığına göre kesit indirme (`--download-sections`).
+- Kurgu yazılımları için hazır çıktı profilleri (H.264 + AAC `.mp4`, `.wav`, MP3 bitrate seçici).
+- Görsel kuyruk yönetimi (sıra değiştirme / tekil silme) ve indirme geçmişi sekmesi.
+- Paralel indirme ve bant genişliği hız sınırı.
+- Sistem tepsisine küçültme (`pystray`) ve isteğe bağlı pano izleme.
+- GitHub Actions ile otomatik `.exe` sürüm paketleme.
+
+### Tek Dosya `.exe` Oluşturma (Windows - Opsiyonel)
+```powershell
+.\.venv\Scripts\pip.exe install pyinstaller
+.\.venv\Scripts\pyinstaller.exe --noconsole --onefile --name VideoIndirici --icon assets\icon.ico --add-data "assets;assets" --collect-all customtkinter app.py
+```
+
+### yt-dlp Güncelleme
+Uygulama üst çubuğundaki `yt-dlp ↻` butonunu kullanabilir veya manuel güncelleyebilirsiniz:
+```powershell
+.\.venv\Scripts\pip.exe install -U yt-dlp
+```
+
+### Yasal Uyarı ve Lisans
+Yalnızca kişisel kullanım ve telif hakkına sahip olduğunuz ya da indirme izniniz bulunan içerikler içindir. Platformların kullanım koşullarına ve telif yasalarına uyun. [MIT Lisansı](LICENSE) ile lisanslanmıştır.
