@@ -155,6 +155,99 @@ class TestDownloaderHelpers(unittest.TestCase):
                     )
                 )
 
+    def test_parse_batch_urls(self) -> None:
+        raw = """
+        # comment line
+        https://youtu.be/aaa
+        https://youtu.be/bbb
+        https://youtu.be/aaa
+        not-a-url
+        file:///C:/secret.mp4
+        http://example.com/v.mp4
+        """
+        urls, skipped = downloader.parse_batch_urls(raw)
+        self.assertEqual(
+            urls,
+            [
+                "https://youtu.be/aaa",
+                "https://youtu.be/bbb",
+                "http://example.com/v.mp4",
+            ],
+        )
+        self.assertEqual(skipped, 2)
+
+    def test_sponsorblock_postprocessors(self) -> None:
+        captured_opts: dict = {}
+
+        class DummyYDL:
+            def __init__(self, opts: dict) -> None:
+                captured_opts.update(opts)
+
+            def __enter__(self) -> "DummyYDL":
+                return self
+
+            def __exit__(self, *_args: object) -> None:
+                pass
+
+            def download(self, _urls: list[str]) -> None:
+                pass
+
+        with (
+            patch.object(downloader, "is_ffmpeg_available", return_value=True),
+            patch.object(downloader.yt_dlp, "YoutubeDL", DummyYDL),
+        ):
+            downloader.download_media(
+                downloader.DownloadOptions(
+                    url="https://youtu.be/abc",
+                    output_dir=".",
+                    sponsorblock=True,
+                )
+            )
+        pp_keys = [pp["key"] for pp in captured_opts.get("postprocessors", [])]
+        self.assertIn("SponsorBlock", pp_keys)
+        self.assertIn("ModifyChapters", pp_keys)
+
+        logs: list[str] = []
+        captured_opts.clear()
+        with (
+            patch.object(downloader, "is_ffmpeg_available", return_value=False),
+            patch.object(downloader.yt_dlp, "YoutubeDL", DummyYDL),
+        ):
+            downloader.download_media(
+                downloader.DownloadOptions(
+                    url="https://youtu.be/abc",
+                    output_dir=".",
+                    sponsorblock=True,
+                ),
+                on_log=logs.append,
+            )
+        self.assertTrue(any("SponsorBlock" in m for m in logs))
+
+    def test_fetch_media_info_thumbnail(self) -> None:
+        class DummyYDL:
+            def __init__(self, _opts: dict) -> None:
+                pass
+
+            def __enter__(self) -> "DummyYDL":
+                return self
+
+            def __exit__(self, *_args: object) -> None:
+                pass
+
+            def extract_info(self, _url: str, download: bool = False) -> dict:
+                return {
+                    "title": "Sample Video",
+                    "uploader": "Channel",
+                    "duration": 120,
+                    "thumbnail": "https://i.ytimg.com/vi/abc/hqdefault.jpg",
+                    "formats": [{"height": 1080}],
+                }
+
+        with patch.object(downloader.yt_dlp, "YoutubeDL", DummyYDL):
+            info = downloader.fetch_media_info("https://youtu.be/abc")
+        self.assertEqual(info.thumbnail, "https://i.ytimg.com/vi/abc/hqdefault.jpg")
+        self.assertEqual(info.max_height, 1080)
+
 
 class TestAppHelpers(unittest.TestCase):
     def test_format_duration(self) -> None:
@@ -176,6 +269,14 @@ class TestAppHelpers(unittest.TestCase):
         self.assertEqual(i18n.tr("tr", "app_title"), "Video İndirici")
         self.assertEqual(i18n.tr("en", "queue_clear_count", count=3), "Clear Queue (3)")
         self.assertEqual(i18n.tr("unknown", "app_title"), "Video İndirici")
+        self.assertEqual(i18n.tr("en", "batch_added", count=5), "Added 5 URLs to queue.")
+
+    def test_settings_defaults_and_theme(self) -> None:
+        with patch.object(app, "_get_settings_path", return_value="nonexistent_settings_file.json"):
+            cfg = app.load_settings("C:/Downloads")
+        self.assertEqual(cfg["theme"], "dark")
+        self.assertFalse(cfg["sponsorblock"])
+        self.assertEqual(cfg["language"], "tr")
 
 
 class TestLocalBridgeServer(unittest.TestCase):
@@ -266,6 +367,11 @@ class TestLocalBridgeServer(unittest.TestCase):
             body=payload,
         )
         self.assertEqual(status, 400)
+
+    def test_health_reports_app_version(self) -> None:
+        status, _, data = self._request("/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["version"], downloader.APP_VERSION)
 
     def test_accepts_wav_media_type(self) -> None:
         payload = json.dumps(

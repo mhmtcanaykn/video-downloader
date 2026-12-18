@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import platform as sys_platform
@@ -7,6 +8,7 @@ import re
 import subprocess
 import sys
 import threading
+import urllib.request
 from collections import deque
 from datetime import datetime
 from tkinter import PhotoImage, filedialog
@@ -37,13 +39,17 @@ from downloader import (
     fetch_media_info,
     is_ffmpeg_available,
     is_valid_http_url,
+    parse_batch_urls,
     parse_timestamp_to_seconds,
 )
 from i18n import LANGUAGE_CODES, SUPPORTED_LANGUAGES, tr
 
 QUALITY_VALUES_CANONICAL = ["En İyi", "2160p", "1440p", "1080p", "720p", "480p", "360p"]
+ALLOWED_THEMES = {"dark", "light", "system"}
 MAX_LOG_LINES = 500
 MAX_HISTORY_ITEMS = 100
+THUMBNAIL_SIZE = (96, 54)
+MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024
 
 
 def _format_duration(seconds: int) -> str:
@@ -113,10 +119,12 @@ def load_settings(default_output_dir: str) -> dict:
         "allow_playlist": False,
         "cookies_from_browser": "",
         "subtitles": False,
+        "sponsorblock": False,
         "edit_compatible": False,
         "audio_bitrate": "192",
         "minimize_to_tray": False,
         "language": "tr",
+        "theme": "dark",
     }
     path = _get_settings_path()
     try:
@@ -139,6 +147,7 @@ def load_settings(default_output_dir: str) -> dict:
     if cookies_browser not in ALLOWED_COOKIE_BROWSERS:
         cookies_browser = ""
     subtitles = bool(raw.get("subtitles", False))
+    sponsorblock = bool(raw.get("sponsorblock", False))
     edit_compatible = bool(raw.get("edit_compatible", False))
     audio_bitrate = str(raw.get("audio_bitrate") or "192").strip()
     if audio_bitrate not in ALLOWED_AUDIO_BITRATES:
@@ -147,6 +156,9 @@ def load_settings(default_output_dir: str) -> dict:
     language = str(raw.get("language") or "tr").lower().strip()
     if language not in SUPPORTED_LANGUAGES:
         language = "tr"
+    theme = str(raw.get("theme") or "dark").lower().strip()
+    if theme not in ALLOWED_THEMES:
+        theme = "dark"
 
     return {
         "output_dir": output_dir,
@@ -155,10 +167,12 @@ def load_settings(default_output_dir: str) -> dict:
         "allow_playlist": allow_playlist,
         "cookies_from_browser": cookies_browser,
         "subtitles": subtitles,
+        "sponsorblock": sponsorblock,
         "edit_compatible": edit_compatible,
         "audio_bitrate": audio_bitrate,
         "minimize_to_tray": minimize_to_tray,
         "language": language,
+        "theme": theme,
     }
 
 
@@ -176,25 +190,29 @@ class VideoDownloaderApp(ctk.CTk):
     def __init__(self) -> None:
         super().__init__()
 
-        ctk.set_appearance_mode("dark")
-        ctk.set_default_color_theme("blue")
-
         self.default_output_dir = os.path.join(
             os.path.expanduser("~"), "Downloads", "VideoIndirici"
         )
         self.settings = load_settings(self.default_output_dir)
         self.lang: str = self.settings["language"]
+        self.theme: str = self.settings["theme"]
+        ctk.set_appearance_mode(self.theme)
+        ctk.set_default_color_theme("blue")
+
         self.title(self._t("app_title"))
-        self.geometry("790x760")
-        self.minsize(730, 660)
+        self.geometry("820x780")
+        self.minsize(750, 680)
         self._apply_window_icon()
 
         self.history_items: list[dict] = load_history()
         self._is_closing = False
         self._tray_icon = None
         self._current_options: DownloadOptions | None = None
+        self._last_failed_options: DownloadOptions | None = None
+        self._preview_thumb_image = None
         self._log_line_count = 0
         self._info_request_id = 0
+        self._tab_names: dict[str, str] = {}
         self.cancel_event = threading.Event()
         self.is_downloading = False
         self.download_queue: deque[DownloadOptions] = deque()
@@ -236,6 +254,21 @@ class VideoDownloaderApp(ctk.CTk):
             "Firefox": "firefox",
         }
 
+    def _theme_labels(self) -> dict[str, str]:
+        return {
+            self._t("theme_dark"): "dark",
+            self._t("theme_light"): "light",
+            self._t("theme_system"): "system",
+        }
+
+    def _on_theme_change(self, selected: str) -> None:
+        new_theme = self._theme_labels().get(selected, "dark")
+        if new_theme == self.theme:
+            return
+        self.theme = new_theme
+        ctk.set_appearance_mode(self.theme)
+        self._save_current_settings()
+
     def _on_language_change(self, selected: str) -> None:
         new_lang = LANGUAGE_CODES.get(selected, "tr")
         if new_lang == self.lang:
@@ -243,21 +276,28 @@ class VideoDownloaderApp(ctk.CTk):
         cur_media = self._get_media_type()
         cur_quality = self._get_quality()
         cur_cookie = self._get_cookie_browser()
+        cur_theme = self.theme
         self.lang = new_lang
-        self._apply_language(cur_media, cur_quality, cur_cookie)
+        self._apply_language(cur_media, cur_quality, cur_cookie, cur_theme)
         self._save_current_settings()
 
     def _apply_language(
-        self, cur_media: str, cur_quality: str, cur_cookie: str
+        self, cur_media: str, cur_quality: str, cur_cookie: str, cur_theme: str = "dark"
     ) -> None:
         self.title(self._t("app_title"))
         self.title_label.configure(text=self._t("app_title"))
         self.url_heading_label.configure(text=self._t("url_heading"))
         self.info_btn.configure(text=self._t("info_btn"))
         self.paste_btn.configure(text=self._t("paste_btn"))
+        self.batch_btn.configure(text=self._t("batch_btn"))
         self.clear_btn.configure(text=self._t("clear_btn"))
         if not self.url_var.get().strip():
             self.preview_label.configure(text=self._t("preview_hint"))
+
+        t_map = self._theme_labels()
+        t_rev = {v: k for k, v in t_map.items()}
+        self.theme_menu.configure(values=list(t_map.keys()))
+        self.theme_menu.set(t_rev.get(cur_theme, self._t("theme_dark")))
 
         self.format_label.configure(text=self._t("format_label"))
         fmt_map = self._format_labels()
@@ -280,6 +320,7 @@ class VideoDownloaderApp(ctk.CTk):
 
         self.playlist_check.configure(text=self._t("playlist_check"))
         self.subtitles_check.configure(text=self._t("subtitles_check"))
+        self.sponsorblock_check.configure(text=self._t("sponsorblock_check"))
         self.tray_check.configure(text=self._t("tray_check"))
 
         self.cookie_label.configure(text=self._t("cookie_label"))
@@ -291,11 +332,27 @@ class VideoDownloaderApp(ctk.CTk):
         self.download_btn.configure(
             text=self._t("queue_add") if self.is_downloading else self._t("download_start")
         )
+        self.retry_btn.configure(text=self._t("retry_btn"))
         self.cancel_btn.configure(text=self._t("cancel_btn"))
         self.clear_log_btn.configure(text=self._t("clear_log_btn"))
         self.clear_history_btn.configure(text=self._t("history_clear"))
+        self.history_search_entry.configure(placeholder_text=self._t("history_search_ph"))
         if not self.is_downloading:
             self.status_label.configure(text=self._t("status_ready"))
+
+        for key, tr_key in (
+            ("log", "tab_log"),
+            ("queue", "tab_queue"),
+            ("history", "tab_history"),
+        ):
+            old_name = self._tab_names.get(key)
+            new_name = self._t(tr_key)
+            if old_name and old_name != new_name:
+                try:
+                    self.bottom_tabs.rename(old_name, new_name)
+                    self._tab_names[key] = new_name
+                except Exception:
+                    pass
 
         if self.bridge.is_running:
             self.bridge_badge.configure(
@@ -370,6 +427,19 @@ class VideoDownloaderApp(ctk.CTk):
         )
         self.update_ytdlp_btn.pack(side="left", padx=(0, 6))
 
+        t_map = self._theme_labels()
+        t_rev = {v: k for k, v in t_map.items()}
+        self.theme_menu = ctk.CTkOptionMenu(
+            badge_frame,
+            values=list(t_map.keys()),
+            width=76,
+            height=26,
+            font=ctk.CTkFont(size=11, weight="bold"),
+            command=self._on_theme_change,
+        )
+        self.theme_menu.set(t_rev.get(self.theme, self._t("theme_dark")))
+        self.theme_menu.pack(side="left", padx=(0, 6))
+
         self.lang_menu = ctk.CTkOptionMenu(
             badge_frame,
             values=list(SUPPORTED_LANGUAGES.values()),
@@ -387,7 +457,7 @@ class VideoDownloaderApp(ctk.CTk):
         url_frame.grid_columnconfigure(0, weight=1)
 
         url_top = ctk.CTkFrame(url_frame, fg_color="transparent")
-        url_top.grid(row=0, column=0, columnspan=4, padx=14, pady=(10, 4), sticky="ew")
+        url_top.grid(row=0, column=0, columnspan=5, padx=14, pady=(10, 4), sticky="ew")
         url_top.grid_columnconfigure(0, weight=1)
 
         self.url_heading_label = ctk.CTkLabel(
@@ -397,7 +467,7 @@ class VideoDownloaderApp(ctk.CTk):
 
         self.platform_label = ctk.CTkLabel(
             url_top,
-            text="Platform: —",
+            text=self._t("platform_label", name="—"),
             font=ctk.CTkFont(size=12),
             text_color=("gray35", "gray70"),
         )
@@ -418,42 +488,62 @@ class VideoDownloaderApp(ctk.CTk):
         self.info_btn = ctk.CTkButton(
             url_frame,
             text=self._t("info_btn"),
-            width=64,
+            width=58,
             height=38,
             fg_color="transparent",
             border_width=1,
             text_color=("gray15", "gray90"),
             command=self._fetch_preview,
         )
-        self.info_btn.grid(row=1, column=1, padx=4, pady=(0, 6))
+        self.info_btn.grid(row=1, column=1, padx=3, pady=(0, 6))
 
         self.paste_btn = ctk.CTkButton(
-            url_frame, text=self._t("paste_btn"), width=78, height=38, command=self._paste_url
+            url_frame, text=self._t("paste_btn"), width=74, height=38, command=self._paste_url
         )
-        self.paste_btn.grid(row=1, column=2, padx=4, pady=(0, 6))
+        self.paste_btn.grid(row=1, column=2, padx=3, pady=(0, 6))
+
+        self.batch_btn = ctk.CTkButton(
+            url_frame,
+            text=self._t("batch_btn"),
+            width=64,
+            height=38,
+            fg_color="transparent",
+            border_width=1,
+            text_color=("gray15", "gray90"),
+            command=self._open_batch_dialog,
+        )
+        self.batch_btn.grid(row=1, column=3, padx=3, pady=(0, 6))
 
         self.clear_btn = ctk.CTkButton(
             url_frame,
             text=self._t("clear_btn"),
-            width=72,
+            width=66,
             height=38,
             fg_color="transparent",
             border_width=1,
             text_color=("gray15", "gray90"),
             command=self._clear_url,
         )
-        self.clear_btn.grid(row=1, column=3, padx=(4, 14), pady=(0, 6))
+        self.clear_btn.grid(row=1, column=4, padx=(3, 14), pady=(0, 6))
+
+        preview_frame = ctk.CTkFrame(url_frame, fg_color="transparent")
+        preview_frame.grid(
+            row=2, column=0, columnspan=5, padx=14, pady=(0, 10), sticky="ew"
+        )
+        preview_frame.grid_columnconfigure(1, weight=1)
+
+        self.preview_thumb_label = ctk.CTkLabel(preview_frame, text="", width=0)
+        self.preview_thumb_label.grid(row=0, column=0, sticky="w")
 
         self.preview_label = ctk.CTkLabel(
-            url_frame,
+            preview_frame,
             text=self._t("preview_hint"),
             font=ctk.CTkFont(size=11),
             text_color=("gray40", "gray65"),
             anchor="w",
+            justify="left",
         )
-        self.preview_label.grid(
-            row=2, column=0, columnspan=4, padx=14, pady=(0, 10), sticky="ew"
-        )
+        self.preview_label.grid(row=0, column=1, sticky="ew")
 
         # Format, quality & folder options card
         options_frame = ctk.CTkFrame(self)
@@ -600,7 +690,16 @@ class VideoDownloaderApp(ctk.CTk):
             variable=self.subtitles_var,
             command=self._save_current_settings,
         )
-        self.subtitles_check.pack(side="left", padx=(0, 12))
+        self.subtitles_check.pack(side="left", padx=(0, 10))
+
+        self.sponsorblock_var = ctk.BooleanVar(value=self.settings["sponsorblock"])
+        self.sponsorblock_check = ctk.CTkCheckBox(
+            flags_frame,
+            text=self._t("sponsorblock_check"),
+            variable=self.sponsorblock_var,
+            command=self._save_current_settings,
+        )
+        self.sponsorblock_check.pack(side="left", padx=(0, 10))
 
         self.minimize_to_tray_var = ctk.BooleanVar(
             value=self.settings["minimize_to_tray"] if TRAY_AVAILABLE else False
@@ -651,7 +750,7 @@ class VideoDownloaderApp(ctk.CTk):
         self.clear_queue_btn = ctk.CTkButton(
             action_frame,
             text=self._t("queue_clear"),
-            width=142,
+            width=136,
             height=42,
             fg_color="transparent",
             border_width=1,
@@ -661,17 +760,29 @@ class VideoDownloaderApp(ctk.CTk):
         )
         self.clear_queue_btn.grid(row=0, column=1, padx=(0, 8))
 
+        self.retry_btn = ctk.CTkButton(
+            action_frame,
+            text=self._t("retry_btn"),
+            width=100,
+            height=42,
+            fg_color="#d97706",
+            hover_color="#b45309",
+            state="disabled",
+            command=self._retry_last_failed,
+        )
+        self.retry_btn.grid(row=0, column=2, padx=(0, 8))
+
         self.cancel_btn = ctk.CTkButton(
             action_frame,
             text=self._t("cancel_btn"),
-            width=96,
+            width=88,
             height=42,
             fg_color="#b91c1c",
             hover_color="#991b1b",
             state="disabled",
             command=self._cancel_download,
         )
-        self.cancel_btn.grid(row=0, column=2)
+        self.cancel_btn.grid(row=0, column=3)
 
         # Progress bar & status
         progress_frame = ctk.CTkFrame(self, fg_color="transparent")
@@ -708,31 +819,46 @@ class VideoDownloaderApp(ctk.CTk):
         self.bottom_tabs = ctk.CTkTabview(self, height=180)
         self.bottom_tabs.grid(row=5, column=0, padx=20, pady=(2, 16), sticky="nsew")
 
-        log_tab = self.bottom_tabs.add(self._t("tab_log"))
+        self._tab_names = {
+            "log": self._t("tab_log"),
+            "queue": self._t("tab_queue"),
+            "history": self._t("tab_history"),
+        }
+        log_tab = self.bottom_tabs.add(self._tab_names["log"])
         log_tab.grid_columnconfigure(0, weight=1)
         log_tab.grid_rowconfigure(0, weight=1)
         self.log_box = ctk.CTkTextbox(log_tab, state="disabled")
         self.log_box.grid(row=0, column=0, sticky="nsew")
 
-        queue_tab = self.bottom_tabs.add(self._t("tab_queue"))
+        queue_tab = self.bottom_tabs.add(self._tab_names["queue"])
         queue_tab.grid_columnconfigure(0, weight=1)
         queue_tab.grid_rowconfigure(0, weight=1)
         self.queue_scroll = ctk.CTkScrollableFrame(queue_tab)
         self.queue_scroll.grid(row=0, column=0, sticky="nsew")
 
-        history_tab = self.bottom_tabs.add(self._t("tab_history"))
+        history_tab = self.bottom_tabs.add(self._tab_names["history"])
         history_tab.grid_columnconfigure(0, weight=1)
         history_tab.grid_rowconfigure(1, weight=1)
         hist_toolbar = ctk.CTkFrame(history_tab, fg_color="transparent")
         hist_toolbar.grid(row=0, column=0, sticky="ew", pady=(0, 4))
-        hist_toolbar.grid_columnconfigure(0, weight=1)
+        hist_toolbar.grid_columnconfigure(1, weight=1)
         self.history_count_label = ctk.CTkLabel(
             hist_toolbar,
             text=self._t("history_count", count=0),
             font=ctk.CTkFont(size=11),
             text_color=("gray35", "gray70"),
         )
-        self.history_count_label.grid(row=0, column=0, sticky="w")
+        self.history_count_label.grid(row=0, column=0, sticky="w", padx=(0, 8))
+        self.history_search_entry = ctk.CTkEntry(
+            hist_toolbar,
+            placeholder_text=self._t("history_search_ph"),
+            placeholder_text_color=("gray55", "gray45"),
+            height=24,
+            width=180,
+            font=ctk.CTkFont(size=11),
+        )
+        self.history_search_entry.bind("<KeyRelease>", lambda _e: self._refresh_history_view())
+        self.history_search_entry.grid(row=0, column=1, sticky="ew", padx=(0, 8))
         self.clear_history_btn = ctk.CTkButton(
             hist_toolbar,
             text=self._t("history_clear"),
@@ -744,7 +870,7 @@ class VideoDownloaderApp(ctk.CTk):
             text_color=("gray30", "gray75"),
             command=self._clear_history,
         )
-        self.clear_history_btn.grid(row=0, column=1, sticky="e")
+        self.clear_history_btn.grid(row=0, column=2, sticky="e")
         self.history_scroll = ctk.CTkScrollableFrame(history_tab)
         self.history_scroll.grid(row=1, column=0, sticky="nsew")
 
@@ -762,7 +888,7 @@ class VideoDownloaderApp(ctk.CTk):
             pass
 
     def _update_ytdlp(self) -> None:
-        self.update_ytdlp_btn.configure(state="disabled", text="Güncelleniyor...")
+        self.update_ytdlp_btn.configure(state="disabled", text=self._t("ytdlp_updating"))
         self._append_log("yt-dlp güncellemesi başlatıldı...")
 
         def worker() -> None:
@@ -789,9 +915,7 @@ class VideoDownloaderApp(ctk.CTk):
             self._append_log(
                 f"yt-dlp güncellendi ({detail}). Yeni sürüm için uygulamayı yeniden başlatın."
             )
-            self.status_label.configure(
-                text="yt-dlp güncellendi. Uygulamayı yeniden başlatın."
-            )
+            self.status_label.configure(text=self._t("status_ytdlp_updated"))
         else:
             self._append_log(f"yt-dlp güncellenemedi: {detail}")
 
@@ -855,10 +979,12 @@ class VideoDownloaderApp(ctk.CTk):
             "allow_playlist": bool(self.playlist_var.get()),
             "cookies_from_browser": self._get_cookie_browser(),
             "subtitles": bool(self.subtitles_var.get()),
+            "sponsorblock": bool(self.sponsorblock_var.get()),
             "edit_compatible": bool(self.edit_compat_var.get()),
             "audio_bitrate": self._get_audio_bitrate(),
             "minimize_to_tray": bool(self.minimize_to_tray_var.get()),
             "language": self.lang,
+            "theme": self.theme,
         }
         save_settings(self.settings)
 
@@ -903,6 +1029,7 @@ class VideoDownloaderApp(ctk.CTk):
             subtitles=bool(self.subtitles_var.get()),
             edit_compatible=bool(self.edit_compat_var.get()),
             audio_bitrate=self._get_audio_bitrate(),
+            sponsorblock=bool(self.sponsorblock_var.get()),
         )
 
         if self.is_downloading:
@@ -978,7 +1105,7 @@ class VideoDownloaderApp(ctk.CTk):
             row.grid_columnconfigure(0, weight=1)
 
             clip_tag = (
-                f" [{opt.clip_start or '0'}-{opt.clip_end or 'son'}]"
+                f" [{opt.clip_start or '0'}-{opt.clip_end or self._t('clip_end_default')}]"
                 if (opt.clip_start or opt.clip_end)
                 else ""
             )
@@ -1055,6 +1182,7 @@ class VideoDownloaderApp(ctk.CTk):
         entry = {
             "name": os.path.basename(saved_path),
             "path": saved_path,
+            "url": options.url if options else "",
             "media_type": options.media_type.upper() if options else "",
             "size": _format_filesize(size_bytes),
             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -1068,9 +1196,9 @@ class VideoDownloaderApp(ctk.CTk):
         for child in self.history_scroll.winfo_children():
             child.destroy()
 
-        count = len(self.history_items)
-        self.history_count_label.configure(text=self._t("history_count", count=count))
-        if count == 0:
+        total_count = len(self.history_items)
+        self.history_count_label.configure(text=self._t("history_count", count=total_count))
+        if total_count == 0:
             ctk.CTkLabel(
                 self.history_scroll,
                 text=self._t("history_empty"),
@@ -1079,13 +1207,33 @@ class VideoDownloaderApp(ctk.CTk):
             ).pack(anchor="w", padx=8, pady=8)
             return
 
-        for item in self.history_items:
+        query = self.history_search_entry.get().strip().lower()
+        filtered = [
+            item
+            for item in self.history_items
+            if not query
+            or query in str(item.get("name") or "").lower()
+            or query in str(item.get("media_type") or "").lower()
+            or query in str(item.get("url") or "").lower()
+            or query in str(item.get("timestamp") or "").lower()
+        ]
+        if not filtered:
+            ctk.CTkLabel(
+                self.history_scroll,
+                text=self._t("history_no_match"),
+                font=ctk.CTkFont(size=12),
+                text_color=("gray40", "gray65"),
+            ).pack(anchor="w", padx=8, pady=8)
+            return
+
+        for item in filtered:
             row = ctk.CTkFrame(self.history_scroll)
             row.pack(fill="x", padx=4, pady=3)
             row.grid_columnconfigure(0, weight=1)
 
             name = str(item.get("name") or "")
             path = str(item.get("path") or "")
+            url = str(item.get("url") or "")
             meta_parts = [p for p in (item.get("media_type"), item.get("size"), item.get("timestamp")) if p]
             subtitle = "  •  ".join(meta_parts)
 
@@ -1093,7 +1241,7 @@ class VideoDownloaderApp(ctk.CTk):
             text_box.grid(row=0, column=0, padx=(8, 6), pady=4, sticky="ew")
             ctk.CTkLabel(
                 text_box,
-                text=name[:64] + ("…" if len(name) > 64 else ""),
+                text=name[:60] + ("…" if len(name) > 60 else ""),
                 font=ctk.CTkFont(size=11, weight="bold"),
                 anchor="w",
             ).pack(anchor="w")
@@ -1108,10 +1256,22 @@ class VideoDownloaderApp(ctk.CTk):
 
             btns = ctk.CTkFrame(row, fg_color="transparent")
             btns.grid(row=0, column=1, padx=(0, 6), pady=4)
+            if url:
+                ctk.CTkButton(
+                    btns,
+                    text=self._t("reuse_btn"),
+                    width=54,
+                    height=26,
+                    font=ctk.CTkFont(size=11),
+                    fg_color="transparent",
+                    border_width=1,
+                    text_color=("gray15", "gray90"),
+                    command=lambda u=url: self._load_history_url(u),
+                ).pack(side="left", padx=2)
             ctk.CTkButton(
                 btns,
                 text=self._t("play_btn"),
-                width=56,
+                width=54,
                 height=26,
                 font=ctk.CTkFont(size=11),
                 command=lambda p=path: self._open_file(p),
@@ -1119,7 +1279,7 @@ class VideoDownloaderApp(ctk.CTk):
             ctk.CTkButton(
                 btns,
                 text=self._t("reveal_btn"),
-                width=106,
+                width=102,
                 height=26,
                 font=ctk.CTkFont(size=11),
                 fg_color="transparent",
@@ -1127,6 +1287,10 @@ class VideoDownloaderApp(ctk.CTk):
                 text_color=("gray15", "gray90"),
                 command=lambda p=path: self._reveal_in_folder(p),
             ).pack(side="left", padx=(2, 0))
+
+    def _load_history_url(self, url: str) -> None:
+        self.url_var.set(url)
+        self.url_entry.focus()
 
     def _clear_history(self) -> None:
         self.history_items.clear()
@@ -1180,11 +1344,35 @@ class VideoDownloaderApp(ctk.CTk):
                 "Uyarı: FFmpeg bulunamadı. 1080p birleştirme ve MP3 dönüştürme için FFmpeg gerekir."
             )
 
+    def _clear_preview_thumbnail(self) -> None:
+        self._preview_thumb_image = None
+        self.preview_thumb_label.configure(image=None, width=0)
+        self.preview_thumb_label.grid_configure(padx=(0, 0))
+
+    @staticmethod
+    def _download_thumbnail_pil(url: str) -> object | None:
+        if not url or PILImage is None or not is_valid_http_url(url):
+            return None
+        try:
+            req = urllib.request.Request(
+                url, headers={"User-Agent": "Mozilla/5.0"}
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                data = resp.read(MAX_THUMBNAIL_BYTES + 1)
+            if len(data) > MAX_THUMBNAIL_BYTES:
+                return None
+            img = PILImage.open(io.BytesIO(data)).convert("RGB")
+            img.thumbnail(THUMBNAIL_SIZE)
+            return img
+        except Exception:
+            return None
+
     def _on_url_change(self, *_args: object) -> None:
         url = self.url_var.get().strip()
         if not url:
             self.platform_label.configure(text=self._t("platform_label", name="—"))
             self.preview_label.configure(text=self._t("preview_hint"))
+            self._clear_preview_thumbnail()
             return
         platform_name = detect_platform(url)
         self.platform_label.configure(text=self._t("platform_label", name=platform_name))
@@ -1193,46 +1381,185 @@ class VideoDownloaderApp(ctk.CTk):
         url = self.url_var.get().strip()
         if not is_valid_http_url(url):
             self.preview_label.configure(text=self._t("preview_invalid_url"))
+            self._clear_preview_thumbnail()
             return
 
         self._info_request_id += 1
         req_id = self._info_request_id
         cookies_browser = self._get_cookie_browser()
         self.info_btn.configure(state="disabled")
+        self._clear_preview_thumbnail()
         self.preview_label.configure(text=self._t("preview_loading"))
 
         def worker() -> None:
             try:
                 info = fetch_media_info(url, cookies_from_browser=cookies_browser)
-                self._safe_after(self._on_preview_loaded, req_id, info)
+                pil_img = self._download_thumbnail_pil(info.thumbnail)
+                self._safe_after(self._on_preview_loaded, req_id, info, pil_img)
             except Exception as exc:
                 self._safe_after(self._on_preview_error, req_id, str(exc))
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _on_preview_loaded(self, req_id: int, info: MediaInfo) -> None:
+    def _on_preview_loaded(
+        self, req_id: int, info: MediaInfo, pil_img: object | None = None
+    ) -> None:
         self.info_btn.configure(state="normal")
         if req_id != self._info_request_id:
             return
+        if pil_img is not None:
+            try:
+                size = getattr(pil_img, "size", THUMBNAIL_SIZE)
+                ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=size)
+                self._preview_thumb_image = ctk_img
+                self.preview_thumb_label.configure(image=ctk_img, width=size[0])
+                self.preview_thumb_label.grid_configure(padx=(0, 10))
+            except Exception:
+                self._clear_preview_thumbnail()
+        else:
+            self._clear_preview_thumbnail()
+
         parts = [info.title[:70] + ("…" if len(info.title) > 70 else "")]
         if info.uploader:
             parts.append(info.uploader)
         if info.is_playlist and info.entry_count:
-            parts.append(f"Playlist ({info.entry_count} öğe)")
+            parts.append(self._t("preview_playlist", count=info.entry_count))
         else:
             dur = _format_duration(info.duration_seconds)
             if dur:
                 parts.append(dur)
             if info.max_height:
-                parts.append(f"Maks {info.max_height}p")
+                parts.append(self._t("preview_max_res", height=info.max_height))
         self.preview_label.configure(text="  •  ".join(parts))
 
     def _on_preview_error(self, req_id: int, error_msg: str) -> None:
         self.info_btn.configure(state="normal")
         if req_id != self._info_request_id:
             return
-        short_err = error_msg.splitlines()[0][:90] if error_msg else "Bilinmeyen hata"
-        self.preview_label.configure(text=f"Bilgi alınamadı: {short_err}")
+        self._clear_preview_thumbnail()
+        short_err = (
+            error_msg.splitlines()[0][:90] if error_msg else self._t("unknown_error")
+        )
+        self.preview_label.configure(text=self._t("preview_error", err=short_err))
+
+    def _open_batch_dialog(self) -> None:
+        dialog = ctk.CTkToplevel(self)
+        dialog.title(self._t("batch_title"))
+        dialog.geometry("540x360")
+        dialog.transient(self)
+        dialog.grab_set()
+        dialog.grid_columnconfigure(0, weight=1)
+        dialog.grid_rowconfigure(1, weight=1)
+
+        ctk.CTkLabel(
+            dialog,
+            text=self._t("batch_hint"),
+            font=ctk.CTkFont(size=12, weight="bold"),
+            anchor="w",
+        ).grid(row=0, column=0, padx=16, pady=(14, 6), sticky="ew")
+
+        textbox = ctk.CTkTextbox(dialog)
+        textbox.grid(row=1, column=0, padx=16, pady=(0, 10), sticky="nsew")
+
+        feedback = ctk.CTkLabel(
+            dialog, text="", font=ctk.CTkFont(size=11), text_color=("#b91c1c", "#fca5a5")
+        )
+        feedback.grid(row=2, column=0, padx=16, pady=(0, 6), sticky="w")
+
+        btn_row = ctk.CTkFrame(dialog, fg_color="transparent")
+        btn_row.grid(row=3, column=0, padx=16, pady=(0, 14), sticky="ew")
+
+        def load_txt() -> None:
+            path = filedialog.askopenfilename(
+                parent=dialog,
+                title=self._t("batch_load_file"),
+                filetypes=[("Text files", "*.txt"), ("All files", "*.*")],
+            )
+            if not path:
+                return
+            try:
+                with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                    content = f.read()
+                if content.strip():
+                    existing = textbox.get("1.0", "end").strip()
+                    prefix = "\n" if existing else ""
+                    textbox.insert("end", prefix + content.strip() + "\n")
+            except Exception as exc:
+                feedback.configure(text=str(exc))
+
+        def submit() -> None:
+            raw = textbox.get("1.0", "end")
+            urls, skipped = parse_batch_urls(raw)
+            if not urls:
+                feedback.configure(text=self._t("batch_no_valid"))
+                return
+            self._enqueue_batch_urls(urls, skipped)
+            dialog.destroy()
+
+        ctk.CTkButton(
+            btn_row,
+            text=self._t("batch_load_file"),
+            width=100,
+            fg_color="transparent",
+            border_width=1,
+            text_color=("gray15", "gray90"),
+            command=load_txt,
+        ).pack(side="left")
+
+        ctk.CTkButton(
+            btn_row,
+            text=self._t("batch_add_queue"),
+            width=120,
+            command=submit,
+        ).pack(side="right", padx=(8, 0))
+
+        ctk.CTkButton(
+            btn_row,
+            text=self._t("batch_cancel"),
+            width=84,
+            fg_color="transparent",
+            border_width=1,
+            text_color=("gray15", "gray90"),
+            command=dialog.destroy,
+        ).pack(side="right")
+
+        textbox.focus()
+
+    def _enqueue_batch_urls(self, urls: list[str], skipped: int = 0) -> None:
+        self._save_current_settings()
+        output_dir = self.dir_var.get().strip() or self.default_output_dir
+        media_type = self._get_media_type()
+        quality = self._get_quality()
+        allow_playlist = bool(self.playlist_var.get())
+        cookies_browser = self._get_cookie_browser()
+        subtitles = bool(self.subtitles_var.get())
+        edit_compatible = bool(self.edit_compat_var.get())
+        audio_bitrate = self._get_audio_bitrate()
+        sponsorblock = bool(self.sponsorblock_var.get())
+
+        for url in urls:
+            self.download_queue.append(
+                DownloadOptions(
+                    url=url,
+                    output_dir=output_dir,
+                    media_type=media_type,
+                    quality=quality,
+                    allow_playlist=allow_playlist,
+                    cookies_from_browser=cookies_browser,
+                    subtitles=subtitles,
+                    edit_compatible=edit_compatible,
+                    audio_bitrate=audio_bitrate,
+                    sponsorblock=sponsorblock,
+                )
+            )
+
+        msg = self._t("batch_added", count=len(urls))
+        if skipped:
+            msg += f" ({skipped} skipped)"
+        self._append_log(msg)
+        self._update_queue_status()
+        if not self.is_downloading:
+            self._process_next_in_queue()
 
     def _on_format_change(self, value: str) -> None:
         self._sync_format_controls(value)
@@ -1339,6 +1666,7 @@ class VideoDownloaderApp(ctk.CTk):
             audio_bitrate=self._get_audio_bitrate(),
             clip_start=clip_start,
             clip_end=clip_end,
+            sponsorblock=bool(self.sponsorblock_var.get()),
         )
 
         if self.is_downloading:
@@ -1357,9 +1685,11 @@ class VideoDownloaderApp(ctk.CTk):
         self._set_busy(True)
 
         platform_name = detect_platform(options.url)
-        self.status_label.configure(text=f"{platform_name} bağlantısı hazırlanıyor...")
+        self.status_label.configure(
+            text=self._t("status_preparing", platform=platform_name)
+        )
         clip_info = (
-            f" | Kesit {options.clip_start or '0'}-{options.clip_end or 'son'}"
+            f" | Kesit {options.clip_start or '0'}-{options.clip_end or self._t('clip_end_default')}"
             if (options.clip_start or options.clip_end)
             else ""
         )
@@ -1372,10 +1702,24 @@ class VideoDownloaderApp(ctk.CTk):
         )
         worker.start()
 
+    def _retry_last_failed(self) -> None:
+        if self._last_failed_options is None:
+            return
+        opts = self._last_failed_options
+        self._last_failed_options = None
+        self.retry_btn.configure(state="disabled")
+        if self.is_downloading:
+            self.download_queue.append(opts)
+            self._append_log(f"Tekrar denemek için kuyruğa eklendi: {opts.url}")
+            self._update_queue_status()
+            return
+        self.url_var.set(opts.url)
+        self._begin_download(opts)
+
     def _cancel_download(self) -> None:
         if self.is_downloading:
             self.cancel_event.set()
-            self.status_label.configure(text="İptal ediliyor...")
+            self.status_label.configure(text=self._t("status_cancelling"))
             self._append_log("İptal isteği gönderildi.")
 
     def _run_download_worker(self, options: DownloadOptions) -> None:
@@ -1402,11 +1746,11 @@ class VideoDownloaderApp(ctk.CTk):
         self.progress_bar.set(info.percent)
         parts = [info.message]
         if info.speed:
-            parts.append(f"Hız: {info.speed}")
+            parts.append(self._t("speed_prefix", speed=info.speed))
         if info.eta:
-            parts.append(f"Kalan: {info.eta}")
+            parts.append(self._t("eta_prefix", eta=info.eta))
         if self.download_queue:
-            parts.append(f"Kuyruk: {len(self.download_queue)}")
+            parts.append(self._t("queue_prefix", count=len(self.download_queue)))
         self.status_label.configure(text="  |  ".join(parts))
 
     def _process_next_in_queue(self) -> None:
@@ -1424,6 +1768,8 @@ class VideoDownloaderApp(ctk.CTk):
         self.progress_bar.set(1.0)
         completed_opts = self._current_options
         self._current_options = None
+        self._last_failed_options = None
+        self.retry_btn.configure(state="disabled")
         self._set_busy(False)
         name = os.path.basename(saved_path)
         self.status_label.configure(text=self._t("status_done", name=name))
@@ -1447,7 +1793,11 @@ class VideoDownloaderApp(ctk.CTk):
 
     def _on_download_error(self, error_msg: str) -> None:
         self.progress_bar.set(0)
+        failed_opts = self._current_options
         self._current_options = None
+        if failed_opts is not None:
+            self._last_failed_options = failed_opts
+            self.retry_btn.configure(state="normal")
         self._set_busy(False)
         self.status_label.configure(text=self._t("status_failed"))
         self._append_log(f"İndirme hatası: {error_msg}")
@@ -1469,10 +1819,19 @@ class VideoDownloaderApp(ctk.CTk):
                 else PILImage.new("RGB", (64, 64), color=(37, 99, 235))
             )
             menu = pystray.Menu(
-                pystray.MenuItem("Göster", lambda _icon, _item: self._safe_after(self._restore_from_tray), default=True),
-                pystray.MenuItem("Çıkış", lambda _icon, _item: self._safe_after(self._quit_app)),
+                pystray.MenuItem(
+                    self._t("tray_show"),
+                    lambda _icon, _item: self._safe_after(self._restore_from_tray),
+                    default=True,
+                ),
+                pystray.MenuItem(
+                    self._t("tray_exit"),
+                    lambda _icon, _item: self._safe_after(self._quit_app),
+                ),
             )
-            self._tray_icon = pystray.Icon("VideoIndirici", image, "Video İndirici", menu)
+            self._tray_icon = pystray.Icon(
+                "VideoIndirici", image, self._t("app_title"), menu
+            )
             threading.Thread(target=self._tray_icon.run, daemon=True).start()
         except Exception:
             self._restore_from_tray()

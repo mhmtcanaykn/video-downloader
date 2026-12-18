@@ -7,25 +7,28 @@
 </head>
 <body>
   <header>
-    <div class="title">Video İndirici</div>
-    <span id="statusBadge" class="badge offline">Kontrol ediliyor...</span>
+    <div id="appTitle" class="title">Video İndirici</div>
+    <div class="header-right">
+      <button id="langToggle" class="lang-btn" type="button">TR</button>
+      <span id="statusBadge" class="badge offline">Kontrol ediliyor...</span>
+    </div>
   </header>
 
   <section class="card">
     <div class="label-row">
-      <span class="label">Aktif Sayfa</span>
+      <span id="activePageLabel" class="label">Aktif Sayfa</span>
       <span id="platformTag" class="platform">—</span>
     </div>
     <div id="pageUrl" class="url-preview">Yükleniyor...</div>
 
     <div class="controls">
       <select id="formatSelect">
-        <option value="mp4">MP4 (Video)</option>
-        <option value="mp3">MP3 (Ses)</option>
-        <option value="wav">WAV (Edit)</option>
+        <option id="optMp4" value="mp4">MP4 (Video)</option>
+        <option id="optMp3" value="mp3">MP3 (Ses)</option>
+        <option id="optWav" value="wav">WAV (Edit)</option>
       </select>
       <select id="qualitySelect">
-        <option value="En İyi">En İyi</option>
+        <option id="optBest" value="En İyi">En İyi</option>
         <option value="2160p">4K (2160p)</option>
         <option value="1440p">1440p</option>
         <option value="1080p">1080p</option>
@@ -41,18 +44,18 @@
 
   <section class="card">
     <div class="label-row">
-      <span class="label">Yakalanan Medya Akışları</span>
+      <span id="streamsLabel" class="label">Yakalanan Medya Akışları</span>
       <span id="streamCount" class="platform">0</span>
     </div>
     <div id="streamList" class="stream-list">
-      <div class="empty">Henüz doğrudan akış yakalanmadı.</div>
+      <div id="streamEmpty" class="empty">Henüz doğrudan akış yakalanmadı.</div>
     </div>
   </section>
 
   <footer>
     <label class="toggle">
       <input type="checkbox" id="floatingToggle" checked />
-      <span>Video sayfalarında ⬇ İndir butonunu göster</span>
+      <span id="floatingLabel">Video sayfalarında ⬇ İndir butonunu göster</span>
     </label>
   </footer>
 

@@ -11,6 +11,9 @@ from urllib.parse import urlparse
 import yt_dlp
 from yt_dlp.utils import download_range_func
 
+APP_VERSION = "1.2.0"
+SPONSORBLOCK_CATEGORIES = ("sponsor", "intro", "outro", "selfpromo")
+
 
 class DownloadCancelled(Exception):
     """Raised when the user cancels an active download."""
@@ -33,6 +36,7 @@ class DownloadOptions:
     embed_thumbnail: bool = True  # Embed cover art for MP3 when FFmpeg is available
     clip_start: str = ""  # Optional "MM:SS" or "HH:MM:SS" or seconds
     clip_end: str = ""  # Optional "MM:SS" or "HH:MM:SS" or seconds
+    sponsorblock: bool = False  # Remove sponsor/intro/outro/selfpromo segments
 
 
 @dataclass
@@ -43,6 +47,7 @@ class MediaInfo:
     is_playlist: bool = False
     entry_count: int = 0
     max_height: int = 0
+    thumbnail: str = ""
 
 
 ALLOWED_COOKIE_BROWSERS = {"", "chrome", "edge", "brave", "firefox"}
@@ -69,6 +74,27 @@ def is_valid_http_url(url: str) -> bool:
         return parsed.scheme in ("http", "https") and bool(parsed.netloc)
     except Exception:
         return False
+
+
+def parse_batch_urls(raw_text: str) -> tuple[list[str], int]:
+    """Extract unique valid http/https URLs from multi-line text.
+
+    Returns (valid_urls, skipped_non_empty_lines).
+    """
+    valid: list[str] = []
+    seen: set[str] = set()
+    skipped = 0
+    for raw_line in (raw_text or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if is_valid_http_url(line):
+            if line not in seen:
+                seen.add(line)
+                valid.append(line)
+        else:
+            skipped += 1
+    return valid, skipped
 
 
 def _host_matches(host: str, domain: str) -> bool:
@@ -252,6 +278,9 @@ def fetch_media_info(
         if isinstance(h, int) and h > max_height:
             max_height = h
 
+    raw_thumb = str(info.get("thumbnail") or "").strip()
+    thumbnail = raw_thumb if is_valid_http_url(raw_thumb) else ""
+
     return MediaInfo(
         title=str(info.get("title") or "Başlıksız"),
         uploader=str(info.get("uploader") or info.get("channel") or ""),
@@ -259,6 +288,7 @@ def fetch_media_info(
         is_playlist=is_playlist,
         entry_count=entry_count,
         max_height=max_height,
+        thumbnail=thumbnail,
     )
 
 
@@ -435,6 +465,25 @@ def download_media(
 
     if options.embed_metadata and ffmpeg_ok and options.media_type != "wav":
         postprocessors.append({"key": "FFmpegMetadata"})
+
+    if options.sponsorblock:
+        if ffmpeg_ok:
+            cats = list(SPONSORBLOCK_CATEGORIES)
+            postprocessors.append(
+                {
+                    "key": "SponsorBlock",
+                    "categories": cats,
+                    "when": "after_filter",
+                }
+            )
+            postprocessors.append(
+                {
+                    "key": "ModifyChapters",
+                    "remove_sponsor_segments": cats,
+                }
+            )
+        elif on_log:
+            on_log("Uyarı: SponsorBlock kesimi için FFmpeg gerekir; atlandı.")
 
     if postprocessors:
         ydl_opts["postprocessors"] = postprocessors

@@ -5,7 +5,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable, Optional
 
-from downloader import is_valid_http_url
+from downloader import APP_VERSION, is_valid_http_url
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 47892
@@ -98,7 +98,7 @@ class LocalBridgeServer:
                         {
                             "status": "ok",
                             "app": "video-downloader",
-                            "version": "1.0.0",
+                            "version": APP_VERSION,
                         },
                         origin=origin or None,
                     )
