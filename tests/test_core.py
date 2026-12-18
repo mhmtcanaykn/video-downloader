@@ -1,0 +1,205 @@
+from __future__ import annotations
+
+import json
+import os
+import sys
+import unittest
+import urllib.error
+import urllib.request
+from unittest.mock import patch
+
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+import app  # noqa: E402
+import bridge  # noqa: E402
+import downloader  # noqa: E402
+
+
+class TestDownloaderHelpers(unittest.TestCase):
+    def test_detect_platform(self) -> None:
+        self.assertEqual(
+            downloader.detect_platform("https://www.youtube.com/watch?v=abc"),
+            "YouTube",
+        )
+        self.assertEqual(
+            downloader.detect_platform("https://youtube.com/shorts/xyz"),
+            "YouTube Shorts",
+        )
+        self.assertEqual(
+            downloader.detect_platform("https://youtu.be/abc"),
+            "YouTube",
+        )
+        self.assertEqual(
+            downloader.detect_platform("https://www.tiktok.com/@u/video/123"),
+            "TikTok",
+        )
+        self.assertEqual(
+            downloader.detect_platform("https://www.instagram.com/reel/abc/"),
+            "Instagram",
+        )
+        self.assertEqual(
+            downloader.detect_platform("https://fakeyoutube.com/watch?v=1"),
+            "Diğer",
+        )
+
+    def test_is_valid_http_url(self) -> None:
+        self.assertTrue(downloader.is_valid_http_url("https://youtu.be/abc"))
+        self.assertTrue(downloader.is_valid_http_url("http://example.com/v.mp4"))
+        self.assertFalse(downloader.is_valid_http_url("file:///C:/test.mp4"))
+        self.assertFalse(downloader.is_valid_http_url("javascript:alert(1)"))
+        self.assertFalse(downloader.is_valid_http_url(""))
+
+    def test_format_selector_with_and_without_ffmpeg(self) -> None:
+        self.assertEqual(
+            downloader._build_format_selector("mp3", "En İyi", ffmpeg_available=True),
+            "bestaudio/best",
+        )
+        self.assertIn(
+            "height<=2160",
+            downloader._build_format_selector("mp4", "2160p", ffmpeg_available=True),
+        )
+        self.assertIn(
+            "+",
+            downloader._build_format_selector("mp4", "1080p", ffmpeg_available=True),
+        )
+        self.assertNotIn(
+            "+",
+            downloader._build_format_selector("mp4", "1080p", ffmpeg_available=False),
+        )
+        self.assertEqual(
+            downloader._build_format_selector("mp4", "En İyi", ffmpeg_available=False),
+            "best[ext=mp4]/best",
+        )
+
+    def test_apply_network_options(self) -> None:
+        opts: dict = {}
+        downloader._apply_network_options(
+            opts,
+            referer="https://example.com/page",
+            user_agent="TestAgent/1.0\r\nX-Injected: 1",
+            cookies_from_browser="chrome",
+        )
+        self.assertEqual(opts["http_headers"]["Referer"], "https://example.com/page")
+        self.assertNotIn("\n", opts["http_headers"]["User-Agent"])
+        self.assertNotIn("\r", opts["http_headers"]["User-Agent"])
+        self.assertEqual(opts["cookiesfrombrowser"], ("chrome",))
+
+    def test_mp3_without_ffmpeg_raises_clearly(self) -> None:
+        with patch.object(downloader, "is_ffmpeg_available", return_value=False):
+            with self.assertRaises(RuntimeError):
+                downloader.download_media(
+                    downloader.DownloadOptions(
+                        url="https://youtu.be/abc",
+                        output_dir=".",
+                        media_type="mp3",
+                    )
+                )
+
+    def test_invalid_url_raises_value_error(self) -> None:
+        with self.assertRaises(ValueError):
+            downloader.download_media(
+                downloader.DownloadOptions(url="file:///etc/passwd", output_dir=".")
+            )
+
+
+class TestAppHelpers(unittest.TestCase):
+    def test_format_duration(self) -> None:
+        self.assertEqual(app._format_duration(0), "")
+        self.assertEqual(app._format_duration(65), "1:05")
+        self.assertEqual(app._format_duration(3661), "1:01:01")
+
+
+class TestLocalBridgeServer(unittest.TestCase):
+    def setUp(self) -> None:
+        self.received: list[tuple] = []
+        self.port = 47901
+        self.server = bridge.LocalBridgeServer(
+            on_download_request=lambda *args: self.received.append(args),
+            port=self.port,
+        )
+        self.assertTrue(self.server.start())
+        self.base = f"http://127.0.0.1:{self.port}"
+
+    def tearDown(self) -> None:
+        self.server.stop()
+
+    def _request(
+        self,
+        path: str,
+        method: str = "GET",
+        headers: dict | None = None,
+        body: bytes | None = None,
+    ) -> tuple[int, dict, dict]:
+        req = urllib.request.Request(
+            self.base + path, data=body, headers=headers or {}, method=method
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                return resp.status, dict(resp.headers), json.loads(resp.read().decode())
+        except urllib.error.HTTPError as err:
+            return err.code, dict(err.headers), json.loads(err.read().decode())
+
+    def test_rejects_web_origin(self) -> None:
+        status, headers, _ = self._request("/health", headers={"Origin": "https://evil.com"})
+        self.assertEqual(status, 403)
+        self.assertNotIn("Access-Control-Allow-Origin", headers)
+
+        status, _, _ = self._request(
+            "/download", method="OPTIONS", headers={"Origin": "https://evil.com"}
+        )
+        self.assertEqual(status, 403)
+
+    def test_requires_json_content_type(self) -> None:
+        status, _, _ = self._request(
+            "/download",
+            method="POST",
+            headers={
+                "Origin": "chrome-extension://abcdefghijklmnop",
+                "Content-Type": "text/plain",
+            },
+            body=b'{"url": "https://youtu.be/abc"}',
+        )
+        self.assertEqual(status, 415)
+
+    def test_accepts_extension_download_request(self) -> None:
+        payload = json.dumps(
+            {
+                "url": "https://youtu.be/abc",
+                "media_type": "mp4",
+                "quality": "2160p",
+                "referer": "https://youtube.com/watch?v=abc",
+                "user_agent": "Chrome/120",
+            }
+        ).encode("utf-8")
+        origin = "chrome-extension://abcdefghijklmnop"
+        status, headers, data = self._request(
+            "/download",
+            method="POST",
+            headers={"Origin": origin, "Content-Type": "application/json"},
+            body=payload,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("Access-Control-Allow-Origin"), origin)
+        self.assertEqual(data["quality"], "2160p")
+        self.assertEqual(len(self.received), 1)
+        self.assertEqual(self.received[0][4], "https://youtube.com/watch?v=abc")
+        self.assertEqual(self.received[0][5], "Chrome/120")
+
+    def test_rejects_invalid_url_payload(self) -> None:
+        payload = json.dumps({"url": "file:///C:/secret.txt"}).encode("utf-8")
+        status, _, _ = self._request(
+            "/download",
+            method="POST",
+            headers={
+                "Origin": "chrome-extension://abcdefghijklmnop",
+                "Content-Type": "application/json",
+            },
+            body=payload,
+        )
+        self.assertEqual(status, 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

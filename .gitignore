@@ -1,0 +1,29 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Build / packaging
+build/
+dist/
+*.spec
+*.egg-info/
+
+# Downloaded media
+*.mp4
+*.mp3
+*.webm
+*.mkv
+*.m4a
+*.part
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
