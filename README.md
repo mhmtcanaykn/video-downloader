@@ -1,6 +1,12 @@
-# Video Downloader + Browser Extension (v1.0.0)
+# Video Downloader + Browser Extension
 
-[English](#english) | [Türkçe](#türkçe)
+[![CI](https://github.com/mhmtcanaykn/video-downloader/actions/workflows/ci.yml/badge.svg)](https://github.com/mhmtcanaykn/video-downloader/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/mhmtcanaykn/video-downloader?color=2563eb)](https://github.com/mhmtcanaykn/video-downloader/releases)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776ab?logo=python&logoColor=white)](https://www.python.org/)
+[![Manifest V3](https://img.shields.io/badge/Chrome%20Extension-Manifest%20V3-4285F4?logo=googlechrome&logoColor=white)](browser-extension/manifest.json)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+[English](#english) | [Türkçe](#türkçe) | [Changelog](CHANGELOG.md) | [Releases](https://github.com/mhmtcanaykn/video-downloader/releases)
 
 ---
 
@@ -10,14 +16,15 @@ A desktop video/audio downloader powered by `yt-dlp` and `CustomTkinter`, paired
 
 ### Features
 - **Multi-platform support:** YouTube, YouTube Shorts, TikTok, Instagram, and 1000+ `yt-dlp` supported sites.
-- **Format & quality options:** MP4 (`Best`, `2160p (4K)`, `1440p`, `1080p`, `720p`, `480p`, `360p`) and MP3 (192 kbps audio extraction with embedded metadata).
+- **Format & quality options:** MP4 (`Best`, `2160p (4K)`, `1440p`, `1080p`, `720p`, `480p`, `360p`), MP3 (`128k` / `192k` / `320k` with cover art & metadata), and lossless **WAV** for video editors.
+- **Video editing workflow:** Time-range clipping (`Start` / `End` timestamps) and **Edit Compatible (H.264/AAC)** mode for Premiere Pro, DaVinci Resolve, and CapCut.
 - **Subtitles & metadata preview:** Optional TR/EN subtitle download and non-blocking pre-download preview (title, uploader, duration, max resolution, or playlist item count).
 - **Browser cookies:** Optional cookie import from Chrome, Edge, Brave, or Firefox for login-gated or age-restricted content.
 - **Browser extension (Chrome / Edge / Brave):**
   - Floating **Download** button on supported video pages and large `<video>` players (debounced `MutationObserver`, no polling).
   - Captures direct `.mp4`, `.webm`, `.m3u8` (HLS), and `.mpd` (DASH) streams from network traffic with `Referer` + `User-Agent` forwarding (`chrome.storage.session` backed).
   - Sends downloads to the local desktop bridge (`127.0.0.1:47892`, restricted to browser extension origins).
-- **Queue & persistent settings:** Queue downloads from both desktop and extension while a download is active; output folder, format, quality, cookie browser, playlist, and subtitle preferences are automatically saved.
+- **Visual queue, history & system tray:** Reorder/remove queued items, play or reveal completed files from persistent history, and optionally minimize to the system tray.
 - **Playlist support:** Optional full playlist download with `[index/total]` progress tracking.
 - **In-app `yt-dlp` updater:** One-click engine update from the app header.
 
@@ -95,12 +102,10 @@ node --check browser-extension/popup.js
 5. Open a Pull Request describing the change and how you tested it.
 
 **Roadmap / Good First Contributions**
-- Time-range clipping (`--download-sections`) for downloading specific segments.
-- Editing-friendly export presets (H.264 + AAC `.mp4`, `.wav`, MP3 bitrate selector).
-- Visual queue management (reorder/remove items) and download history tab.
 - Parallel downloads and bandwidth rate limiting.
-- System tray minimization (`pystray`) and optional clipboard monitoring.
-- Automated `.exe` releases via GitHub Actions.
+- Optional automatic clipboard URL monitoring.
+- Dynamic bridge port configuration in UI.
+- macOS / Linux native app packaging.
 
 ### Building a Standalone `.exe` (Windows - Optional)
 ```powershell
@@ -125,14 +130,15 @@ For personal use with content you own or have permission to download. Please res
 
 ### Özellikler
 - **Çoklu platform:** YouTube, YouTube Shorts, TikTok, Instagram ve `yt-dlp` destekli 1000+ site.
-- **Format ve kalite:** MP4 (`En İyi`, `2160p (4K)`, `1440p`, `1080p`, `720p`, `480p`, `360p`) ve MP3 (192 kbps ses çıkarma + metadata gömme).
+- **Format ve kalite:** MP4 (`En İyi`, `2160p (4K)`, `1440p`, `1080p`, `720p`, `480p`, `360p`), MP3 (`128k` / `192k` / `320k` + kapak resmi ve metadata gömme) ve kurgu için kayıpsız **WAV**.
+- **Video edit iş akışı:** Zaman aralığı kesit indirme (`Başlangıç` / `Bitiş`) ve Premiere Pro, DaVinci Resolve, CapCut için **Edit Uyumlu (H.264/AAC)** modu.
 - **Altyazı & Önizleme:** İsteğe bağlı TR/EN altyazı indirme ve indirmeden önce başlık, kanal, süre, maksimum çözünürlük veya playlist öğe sayısı önizlemesi (**Bilgi**).
 - **Tarayıcı çerezleri:** Giriş veya yaş doğrulaması isteyen içerikler için Chrome, Edge, Brave ve Firefox çerez desteği.
 - **Tarayıcı eklentisi (Chrome / Edge / Brave):**
   - Desteklenen video sayfalarında ve büyük `<video>` oynatıcılarında sağ altta yüzen **⬇ İndir** butonu (debounced `MutationObserver`, polling yok).
   - Ağ trafiğinden doğrudan `.mp4`, `.webm`, `.m3u8` (HLS) ve `.mpd` (DASH) akışlarını `Referer` + `User-Agent` ile yakalar (`chrome.storage.session` kalıcı).
   - Tek tıkla yerel masaüstü köprüsüne (`127.0.0.1:47892`, yalnızca tarayıcı eklenti origin'lerine açık) gönderir.
-- **Kuyruk & Kalıcı Ayarlar:** İndirme sürerken hem masaüstünden hem eklentiden kuyruğa ekleme; klasör, format, kalite, çerez, playlist ve altyazı ayarları otomatik kaydedilir.
+- **Görsel kuyruk, geçmiş & sistem tepsisi:** Kuyruktaki öğeleri sırala/sil, kalıcı geçmişten tek tıkla **Oynat** / **Klasörde Göster** ve isteğe bağlı sistem tepsisine küçült.
 - **Playlist desteği:** İsteğe bağlı tüm oynatma listesini `[index/toplam]` ilerleme sayacıyla indirme.
 - **Uygulama içi güncelleme:** Üst çubuktan tek tıkla `yt-dlp` güncelleme.
 
@@ -191,12 +197,10 @@ python -m unittest discover -s tests -v
 5. Değişikliği ve nasıl test ettiğinizi açıklayan bir Pull Request açın.
 
 **Yol Haritası / Katkı Fikirleri**
-- Zaman aralığına göre kesit indirme (`--download-sections`).
-- Kurgu yazılımları için hazır çıktı profilleri (H.264 + AAC `.mp4`, `.wav`, MP3 bitrate seçici).
-- Görsel kuyruk yönetimi (sıra değiştirme / tekil silme) ve indirme geçmişi sekmesi.
 - Paralel indirme ve bant genişliği hız sınırı.
-- Sistem tepsisine küçültme (`pystray`) ve isteğe bağlı pano izleme.
-- GitHub Actions ile otomatik `.exe` sürüm paketleme.
+- İsteğe bağlı otomatik pano URL izleme.
+- Arayüzden dinamik köprü portu seçimi.
+- macOS / Linux yerel uygulama paketleme.
 
 ### Tek Dosya `.exe` Oluşturma (Windows - Opsiyonel)
 ```powershell
