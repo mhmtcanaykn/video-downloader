@@ -397,9 +397,9 @@ class VideoDownloaderApp(ctk.CTk):
         self.bitrate_menu.pack(side="left")
 
         # Clip range & edit compatibility row
-        ctk.CTkLabel(options_frame, text="Kesit:", font=ctk.CTkFont(weight="bold")).grid(
-            row=1, column=0, padx=(14, 10), pady=6, sticky="w"
-        )
+        ctk.CTkLabel(
+            options_frame, text="Kesit (dk:sn):", font=ctk.CTkFont(weight="bold")
+        ).grid(row=1, column=0, padx=(14, 10), pady=6, sticky="w")
 
         clip_frame = ctk.CTkFrame(options_frame, fg_color="transparent")
         clip_frame.grid(row=1, column=1, columnspan=3, padx=(4, 14), pady=6, sticky="ew")
@@ -408,23 +408,30 @@ class VideoDownloaderApp(ctk.CTk):
         self.clip_start_entry = ctk.CTkEntry(
             clip_frame,
             textvariable=self.clip_start_var,
-            placeholder_text="Başlangıç (00:00)",
-            width=124,
+            placeholder_text="Başlangıç ör: 00:30",
+            width=136,
             height=30,
         )
         self.clip_start_entry.pack(side="left")
 
-        ctk.CTkLabel(clip_frame, text="—", padx=6).pack(side="left")
+        ctk.CTkLabel(clip_frame, text="—", padx=5).pack(side="left")
 
         self.clip_end_var = ctk.StringVar()
         self.clip_end_entry = ctk.CTkEntry(
             clip_frame,
             textvariable=self.clip_end_var,
-            placeholder_text="Bitiş (01:30)",
-            width=124,
+            placeholder_text="Bitiş ör: 01:45",
+            width=126,
             height=30,
         )
-        self.clip_end_entry.pack(side="left", padx=(0, 14))
+        self.clip_end_entry.pack(side="left", padx=(0, 8))
+
+        ctk.CTkLabel(
+            clip_frame,
+            text="(boş = tamamı)",
+            font=ctk.CTkFont(size=11),
+            text_color=("gray40", "gray65"),
+        ).pack(side="left", padx=(0, 12))
 
         self.edit_compat_var = ctk.BooleanVar(value=self.settings["edit_compatible"])
         self.edit_compat_check = ctk.CTkCheckBox(
