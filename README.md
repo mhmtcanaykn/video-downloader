@@ -1,16 +1,19 @@
-# Video İndirici + Tarayıcı Eklentisi
+# Video İndirici + Tarayıcı Eklentisi (v1.0.0)
 
-YouTube, YouTube Shorts, TikTok ve Instagram videolarını MP4/MP3 olarak indirebilen masaüstü uygulaması ve IDM benzeri tek tık tarayıcı eklentisi.
+YouTube, YouTube Shorts, TikTok, Instagram ve `yt-dlp` destekli 1000+ siteden MP4/MP3 indirebilen masaüstü uygulaması ve IDM benzeri tek tık tarayıcı eklentisi.
 
 ## Özellikler
-- **Çoklu platform:** YouTube, YouTube Shorts, TikTok, Instagram ve `yt-dlp` destekli diğer siteler.
-- **Format ve kalite:** MP4 (`En İyi`, `1080p`, `720p`, `480p`) ve MP3 (ses çıkarma).
+- **Çoklu platform:** YouTube, YouTube Shorts, TikTok, Instagram ve `yt-dlp` destekli 1000+ site.
+- **Format ve kalite:** MP4 (`En İyi`, `2160p (4K)`, `1440p`, `1080p`, `720p`, `480p`, `360p`) ve MP3 (192 kbps ses çıkarma + metadata gömme).
+- **Altyazı & Önizleme:** İsteğe bağlı TR/EN altyazı indirme ve indirmeden önce başlık/kanal/süre/çözünürlük önizlemesi (**Bilgi**).
+- **Tarayıcı çerezleri:** Giriş veya yaş doğrulaması isteyen içerikler için Chrome, Edge, Brave ve Firefox çerez desteği.
 - **Tarayıcı eklentisi (Chrome / Edge / Brave):**
-  - Video sayfalarında sağ altta yüzen **⬇ İndir** butonu.
-  - Ağ trafiğinden doğrudan `.mp4`, `.webm`, `.m3u8` (HLS) ve `.mpd` (DASH) akışlarını yakalar.
-  - Tek tıkla yerel masaüstü uygulamasına (`127.0.0.1:47892`) gönderir.
-- **Otomatik kuyruk:** İndirme sürerken tarayıcıdan yeni video yollarsanız sıraya alır.
-- **Playlist desteği:** İsteğe bağlı tüm oynatma listesini indirme.
+  - Video sayfalarında sağ altta yüzen **⬇ İndir** butonu (`MutationObserver` ile düşük kaynak tüketimi).
+  - Ağ trafiğinden doğrudan `.mp4`, `.webm`, `.m3u8` (HLS) ve `.mpd` (DASH) akışlarını `Referer` + `User-Agent` ile yakalar (`chrome.storage.session` kalıcı).
+  - Tek tıkla yerel masaüstü uygulamasına (`127.0.0.1:47892`, yalnızca eklenti origin'lerine açık) gönderir.
+- **Kuyruk & Kalıcı Ayarlar:** İndirme sürerken hem masaüstünden hem eklentiden kuyruğa ekleme, kuyruğu temizleme; seçilen klasör, format, kalite, çerez ve altyazı ayarları otomatik kaydedilir.
+- **Playlist desteği:** İsteğe bağlı tüm oynatma listesini `[index/toplam]` ilerleme sayacıyla indirme.
+- **Uygulama içi güncelleme:** Üst çubuktan tek tıkla `yt-dlp` güncelleme.
 
 ---
 
@@ -18,14 +21,14 @@ YouTube, YouTube Shorts, TikTok ve Instagram videolarını MP4/MP3 olarak indire
 
 ### Gereksinimler
 - **Python 3.10+**
-- **FFmpeg** (1080p+ video/ses birleştirme ve MP3 dönüştürme için)
+- **FFmpeg** (1080p+ video/ses birleştirme, MP3 dönüştürme ve metadata gömme için)
   - Windows: `winget install Gyan.FFmpeg`
   - macOS: `brew install ffmpeg`
   - Linux (Ubuntu/Debian): `sudo apt install ffmpeg`
 
 ### Windows (Tek Tık Kurulum)
 1. Depoyu klonlayın veya ZIP olarak indirin.
-2. `setup.bat` dosyasına çift tıklayın (sanal ortamı ve paketleri otomatik kurar).
+2. `setup.bat` dosyasına çift tıklayın (Python 3.10+ kontrolü yapar, sanal ortamı ve paketleri kurar).
 3. `baslat.bat` dosyasına çift tıklayıp uygulamayı açın.
 
 ### macOS / Linux
@@ -46,16 +49,20 @@ chmod +x setup.sh run.sh
 
 ---
 
+## Testleri Çalıştırma
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
 ## Tek Dosya `.exe` Oluşturma (Windows - Opsiyonel)
-Python kurulu olmayan kullanıcılarla paylaşmak için GitHub Releases altında `.exe` yayınlayabilirsiniz:
 ```powershell
 .\.venv\Scripts\pip.exe install pyinstaller
-.\.venv\Scripts\pyinstaller.exe --noconsole --onefile --name VideoIndirici --collect-all customtkinter app.py
+.\.venv\Scripts\pyinstaller.exe --noconsole --onefile --name VideoIndirici --icon assets\icon.ico --add-data "assets;assets" --collect-all customtkinter app.py
 ```
 Çıktı `dist\VideoIndirici.exe` konumunda oluşur.
 
 ## yt-dlp Güncelleme
-Platformlar sık güncellendiği için indirme hatası alırsanız motoru güncelleyin:
+Uygulama üst çubuğundaki `yt-dlp ↻` butonunu kullanabilir veya manuel güncelleyebilirsiniz:
 ```powershell
 .\.venv\Scripts\pip.exe install -U yt-dlp
 ```
