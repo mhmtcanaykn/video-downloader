@@ -9,6 +9,7 @@ from typing import Callable, Optional
 from urllib.parse import urlparse
 
 import yt_dlp
+from yt_dlp.utils import download_range_func
 
 
 class DownloadCancelled(Exception):
@@ -19,7 +20,7 @@ class DownloadCancelled(Exception):
 class DownloadOptions:
     url: str
     output_dir: str
-    media_type: str = "mp4"  # "mp4" or "mp3"
+    media_type: str = "mp4"  # "mp4", "mp3", or "wav"
     quality: str = "En İyi"  # "En İyi", "2160p", "1440p", "1080p", "720p", "480p", "360p"
     allow_playlist: bool = False
     referer: str = ""
@@ -27,6 +28,11 @@ class DownloadOptions:
     cookies_from_browser: str = ""  # "", "chrome", "edge", "brave", "firefox"
     subtitles: bool = False
     embed_metadata: bool = True
+    edit_compatible: bool = False  # Prefer H.264 (avc1) + AAC (mp4a) for NLEs
+    audio_bitrate: str = "192"  # "128", "192", "320" (for MP3)
+    embed_thumbnail: bool = True  # Embed cover art for MP3 when FFmpeg is available
+    clip_start: str = ""  # Optional "MM:SS" or "HH:MM:SS" or seconds
+    clip_end: str = ""  # Optional "MM:SS" or "HH:MM:SS" or seconds
 
 
 @dataclass
@@ -40,6 +46,7 @@ class MediaInfo:
 
 
 ALLOWED_COOKIE_BROWSERS = {"", "chrome", "edge", "brave", "firefox"}
+ALLOWED_AUDIO_BITRATES = {"128", "192", "320"}
 
 
 @dataclass
@@ -91,10 +98,40 @@ def _strip_ansi(text: str) -> str:
     return re.sub(r"\x1b\[[0-9;]*m", "", text).strip()
 
 
+def parse_timestamp_to_seconds(value: str) -> Optional[float]:
+    """Parse 'SS', 'MM:SS', or 'HH:MM:SS' (optional decimals) into seconds."""
+    text = (value or "").strip()
+    if not text:
+        return None
+    parts = text.split(":")
+    if len(parts) > 3:
+        raise ValueError(f"Geçersiz zaman biçimi: '{value}' (ör: 01:15 veya 00:01:15).")
+    try:
+        nums = [float(p) for p in parts]
+    except ValueError as exc:
+        raise ValueError(
+            f"Geçersiz zaman biçimi: '{value}' (ör: 01:15 veya 00:01:15)."
+        ) from exc
+    if any(n < 0 for n in nums):
+        raise ValueError("Zaman değeri negatif olamaz.")
+    if len(nums) == 1:
+        return nums[0]
+    if len(nums) == 2:
+        if nums[1] >= 60:
+            raise ValueError(f"Saniye 60'tan küçük olmalı: '{value}'.")
+        return nums[0] * 60 + nums[1]
+    if nums[1] >= 60 or nums[2] >= 60:
+        raise ValueError(f"Dakika ve saniye 60'tan küçük olmalı: '{value}'.")
+    return nums[0] * 3600 + nums[1] * 60 + nums[2]
+
+
 def _build_format_selector(
-    media_type: str, quality: str, ffmpeg_available: bool = True
+    media_type: str,
+    quality: str,
+    ffmpeg_available: bool = True,
+    edit_compatible: bool = False,
 ) -> str:
-    if media_type == "mp3":
+    if media_type in ("mp3", "wav"):
         return "bestaudio/best"
 
     height_map = {
@@ -111,6 +148,20 @@ def _build_format_selector(
         if max_height is None:
             return "best[ext=mp4]/best"
         return f"best[height<={max_height}][ext=mp4]/best[height<={max_height}]/best"
+
+    if edit_compatible:
+        if max_height is None:
+            return (
+                "bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/"
+                "bestvideo[ext=mp4]+bestaudio[ext=m4a]/"
+                "bestvideo+bestaudio/best"
+            )
+        return (
+            f"bestvideo[height<={max_height}][vcodec^=avc1]+bestaudio[acodec^=mp4a]/"
+            f"bestvideo[height<={max_height}][ext=mp4]+bestaudio[ext=m4a]/"
+            f"bestvideo[height<={max_height}]+bestaudio/"
+            f"best[height<={max_height}]/best"
+        )
 
     if max_height is None:
         return "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best"
@@ -223,10 +274,24 @@ def download_media(
         raise ValueError("Geçerli bir http/https URL girin.")
 
     ffmpeg_ok = is_ffmpeg_available()
-    if options.media_type == "mp3" and not ffmpeg_ok:
+    if options.media_type in ("mp3", "wav") and not ffmpeg_ok:
         raise RuntimeError(
-            "MP3 dönüştürme için FFmpeg gerekli. FFmpeg kurup uygulamayı yeniden başlatın."
+            f"{options.media_type.upper()} dönüştürme için FFmpeg gerekli. FFmpeg kurup uygulamayı yeniden başlatın."
         )
+
+    start_sec = parse_timestamp_to_seconds(options.clip_start)
+    end_sec = parse_timestamp_to_seconds(options.clip_end)
+    has_clip = start_sec is not None or end_sec is not None
+    if has_clip:
+        if not ffmpeg_ok:
+            raise RuntimeError(
+                "Zaman aralığı kesit indirme için FFmpeg gerekli. FFmpeg kurup uygulamayı yeniden başlatın."
+            )
+        effective_start = start_sec if start_sec is not None else 0.0
+        effective_end = end_sec if end_sec is not None else float("inf")
+        if effective_end <= effective_start:
+            raise ValueError("Bitiş zamanı başlangıç zamanından büyük olmalı.")
+
     if options.media_type == "mp4" and not ffmpeg_ok and on_log:
         on_log(
             "Uyarı: FFmpeg bulunamadı; tek akışlı (birleştirmesiz) format kullanılıyor."
@@ -307,7 +372,10 @@ def download_media(
 
     ydl_opts: dict = {
         "format": _build_format_selector(
-            options.media_type, options.quality, ffmpeg_available=ffmpeg_ok
+            options.media_type,
+            options.quality,
+            ffmpeg_available=ffmpeg_ok,
+            edit_compatible=options.edit_compatible,
         ),
         "outtmpl": os.path.join(options.output_dir, "%(title).120B [%(id)s].%(ext)s"),
         "windowsfilenames": True,
@@ -327,6 +395,12 @@ def download_media(
         cookies_from_browser=options.cookies_from_browser,
     )
 
+    if has_clip:
+        ydl_opts["download_ranges"] = download_range_func(
+            None, [(effective_start, effective_end)]
+        )
+        ydl_opts["force_keyframes_at_cuts"] = True
+
     if options.subtitles:
         ydl_opts["writesubtitles"] = True
         ydl_opts["writeautomaticsub"] = True
@@ -334,17 +408,32 @@ def download_media(
 
     postprocessors: list[dict] = []
     if options.media_type == "mp3":
+        bitrate = (
+            options.audio_bitrate
+            if options.audio_bitrate in ALLOWED_AUDIO_BITRATES
+            else "192"
+        )
         postprocessors.append(
             {
                 "key": "FFmpegExtractAudio",
                 "preferredcodec": "mp3",
-                "preferredquality": "192",
+                "preferredquality": bitrate,
+            }
+        )
+        if options.embed_thumbnail and ffmpeg_ok:
+            ydl_opts["writethumbnail"] = True
+            postprocessors.append({"key": "EmbedThumbnail"})
+    elif options.media_type == "wav":
+        postprocessors.append(
+            {
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "wav",
             }
         )
     elif ffmpeg_ok:
         ydl_opts["merge_output_format"] = "mp4"
 
-    if options.embed_metadata and ffmpeg_ok:
+    if options.embed_metadata and ffmpeg_ok and options.media_type != "wav":
         postprocessors.append({"key": "FFmpegMetadata"})
 
     if postprocessors:

@@ -56,7 +56,7 @@ function sendDownload(url, referer = activeTabUrl) {
 }
 
 formatSelect.addEventListener("change", () => {
-  qualitySelect.disabled = formatSelect.value === "mp3";
+  qualitySelect.disabled = formatSelect.value !== "mp4";
   chrome.storage.local.set({ preferredMediaType: formatSelect.value });
 });
 
@@ -85,7 +85,7 @@ async function init() {
     },
     (data) => {
       floatingToggle.checked = Boolean(data.showFloatingButton);
-      if (data.preferredMediaType === "mp3" || data.preferredMediaType === "mp4") {
+      if (["mp4", "mp3", "wav"].includes(data.preferredMediaType)) {
         formatSelect.value = data.preferredMediaType;
       }
       if (
@@ -95,7 +95,7 @@ async function init() {
       ) {
         qualitySelect.value = data.preferredQuality;
       }
-      qualitySelect.disabled = formatSelect.value === "mp3";
+      qualitySelect.disabled = formatSelect.value !== "mp4";
     }
   );
 

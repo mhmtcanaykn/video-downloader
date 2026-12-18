@@ -9,7 +9,7 @@ from downloader import is_valid_http_url
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 47892
-ALLOWED_MEDIA_TYPES = {"mp4", "mp3"}
+ALLOWED_MEDIA_TYPES = {"mp4", "mp3", "wav"}
 ALLOWED_QUALITIES = {"En İyi", "2160p", "1440p", "1080p", "720p", "480p", "360p"}
 ALLOWED_ORIGIN_PREFIXES = (
     "chrome-extension://",

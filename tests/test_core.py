@@ -103,12 +103,68 @@ class TestDownloaderHelpers(unittest.TestCase):
                 downloader.DownloadOptions(url="file:///etc/passwd", output_dir=".")
             )
 
+    def test_parse_timestamp_to_seconds(self) -> None:
+        self.assertIsNone(downloader.parse_timestamp_to_seconds(""))
+        self.assertEqual(downloader.parse_timestamp_to_seconds("45"), 45.0)
+        self.assertEqual(downloader.parse_timestamp_to_seconds("01:30"), 90.0)
+        self.assertEqual(downloader.parse_timestamp_to_seconds("1:02:03"), 3723.0)
+        with self.assertRaises(ValueError):
+            downloader.parse_timestamp_to_seconds("01:75")
+        with self.assertRaises(ValueError):
+            downloader.parse_timestamp_to_seconds("-5")
+        with self.assertRaises(ValueError):
+            downloader.parse_timestamp_to_seconds("abc")
+
+    def test_edit_compatible_and_wav_formats(self) -> None:
+        sel = downloader._build_format_selector(
+            "mp4", "1080p", ffmpeg_available=True, edit_compatible=True
+        )
+        self.assertIn("vcodec^=avc1", sel)
+        self.assertIn("acodec^=mp4a", sel)
+        self.assertEqual(
+            downloader._build_format_selector("wav", "En İyi", ffmpeg_available=True),
+            "bestaudio/best",
+        )
+
+    def test_clip_and_wav_validations(self) -> None:
+        with patch.object(downloader, "is_ffmpeg_available", return_value=False):
+            with self.assertRaises(RuntimeError):
+                downloader.download_media(
+                    downloader.DownloadOptions(
+                        url="https://youtu.be/abc", output_dir=".", media_type="wav"
+                    )
+                )
+            with self.assertRaises(RuntimeError):
+                downloader.download_media(
+                    downloader.DownloadOptions(
+                        url="https://youtu.be/abc",
+                        output_dir=".",
+                        clip_start="00:10",
+                        clip_end="00:20",
+                    )
+                )
+        with patch.object(downloader, "is_ffmpeg_available", return_value=True):
+            with self.assertRaises(ValueError):
+                downloader.download_media(
+                    downloader.DownloadOptions(
+                        url="https://youtu.be/abc",
+                        output_dir=".",
+                        clip_start="01:00",
+                        clip_end="00:30",
+                    )
+                )
+
 
 class TestAppHelpers(unittest.TestCase):
     def test_format_duration(self) -> None:
         self.assertEqual(app._format_duration(0), "")
         self.assertEqual(app._format_duration(65), "1:05")
         self.assertEqual(app._format_duration(3661), "1:01:01")
+
+    def test_format_filesize(self) -> None:
+        self.assertEqual(app._format_filesize(0), "")
+        self.assertEqual(app._format_filesize(512), "512 B")
+        self.assertEqual(app._format_filesize(1024 * 1024), "1.0 MB")
 
 
 class TestLocalBridgeServer(unittest.TestCase):
@@ -199,6 +255,22 @@ class TestLocalBridgeServer(unittest.TestCase):
             body=payload,
         )
         self.assertEqual(status, 400)
+
+    def test_accepts_wav_media_type(self) -> None:
+        payload = json.dumps(
+            {"url": "https://youtu.be/abc", "media_type": "wav"}
+        ).encode("utf-8")
+        status, _, data = self._request(
+            "/download",
+            method="POST",
+            headers={
+                "Origin": "chrome-extension://abcdefghijklmnop",
+                "Content-Type": "application/json",
+            },
+            body=payload,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["media_type"], "wav")
 
 
 if __name__ == "__main__":
