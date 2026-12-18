@@ -15,6 +15,7 @@ if ROOT_DIR not in sys.path:
 import app  # noqa: E402
 import bridge  # noqa: E402
 import downloader  # noqa: E402
+import i18n  # noqa: E402
 
 
 class TestDownloaderHelpers(unittest.TestCase):
@@ -165,6 +166,16 @@ class TestAppHelpers(unittest.TestCase):
         self.assertEqual(app._format_filesize(0), "")
         self.assertEqual(app._format_filesize(512), "512 B")
         self.assertEqual(app._format_filesize(1024 * 1024), "1.0 MB")
+
+    def test_i18n_keys_and_formatting(self) -> None:
+        self.assertEqual(
+            set(i18n.TRANSLATIONS["tr"].keys()),
+            set(i18n.TRANSLATIONS["en"].keys()),
+        )
+        self.assertEqual(i18n.tr("en", "app_title"), "Video Downloader")
+        self.assertEqual(i18n.tr("tr", "app_title"), "Video İndirici")
+        self.assertEqual(i18n.tr("en", "queue_clear_count", count=3), "Clear Queue (3)")
+        self.assertEqual(i18n.tr("unknown", "app_title"), "Video İndirici")
 
 
 class TestLocalBridgeServer(unittest.TestCase):
