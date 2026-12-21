@@ -107,7 +107,7 @@
     }
 
     hostEl.style.display = "";
-    const width = hostEl.offsetWidth || 90;
+    const width = hostEl.offsetWidth || 130;
     const top = Math.max(EDGE_GAP, rect.top + EDGE_GAP);
     const left = Math.min(
       rect.right - width - EDGE_GAP,
@@ -158,31 +158,52 @@
     const shadow = hostEl.attachShadow({ mode: "open" });
     shadow.innerHTML = `
       <style>
+        @keyframes vi-pop {
+          0% { transform: scale(0.6); opacity: 0; }
+          70% { transform: scale(1.08); opacity: 1; }
+          100% { transform: scale(1); }
+        }
+        @keyframes vi-pulse {
+          0% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.65), 0 6px 20px rgba(0, 0, 0, 0.45); }
+          70% { box-shadow: 0 0 0 14px rgba(37, 99, 235, 0), 0 6px 20px rgba(0, 0, 0, 0.45); }
+          100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0), 0 6px 20px rgba(0, 0, 0, 0.45); }
+        }
         button {
           display: flex;
           align-items: center;
-          gap: 6px;
-          padding: 9px 14px;
-          border: none;
+          gap: 8px;
+          padding: 12px 22px;
+          border: 2px solid rgba(255, 255, 255, 0.9);
           border-radius: 999px;
-          background: #2563eb;
+          background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);
           color: #ffffff;
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-          font-size: 13px;
-          font-weight: 600;
+          font-size: 16px;
+          font-weight: 700;
+          letter-spacing: 0.2px;
+          text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
           cursor: pointer;
-          box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
-          transition: transform 0.15s ease, background 0.15s ease, opacity 0.15s ease;
-          opacity: 0.92;
+          /* Pop in, then pulse three times to draw the eye, then stay still. */
+          animation: vi-pop 0.35s ease-out, vi-pulse 1.6s ease-out 0.35s 3;
+          box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+          transition: transform 0.15s ease, filter 0.15s ease;
         }
         button:hover {
-          background: #1d4ed8;
-          transform: translateY(-1px);
-          opacity: 1;
+          transform: scale(1.06);
+          filter: brightness(1.12);
+        }
+        button:active {
+          transform: scale(0.97);
+        }
+        button:focus-visible {
+          outline: 3px solid #facc15;
+          outline-offset: 2px;
         }
         button:disabled {
           cursor: default;
-          opacity: 0.8;
+          animation: none;
+          filter: none;
+          transform: none;
         }
       </style>
       <button type="button" title="Video İndirici uygulamasına gönder">⬇ İndir</button>
@@ -238,7 +259,7 @@
           if (!buttonEl) return;
           buttonEl.disabled = false;
           buttonEl.textContent = "⬇ İndir";
-          buttonEl.style.background = "#2563eb";
+          buttonEl.style.background = "";
         }, 2200);
       }
     );
