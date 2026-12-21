@@ -209,8 +209,8 @@ class VideoDownloaderApp(ctk.CTk):
         ctk.set_default_color_theme("blue")
 
         self.title(self._t("app_title"))
-        self.geometry("820x780")
-        self.minsize(750, 680)
+        self.geometry("780x680")
+        self.minsize(720, 560)
         self._apply_window_icon()
 
         self.history_items: list[dict] = load_history()
@@ -221,6 +221,8 @@ class VideoDownloaderApp(ctk.CTk):
         self._preview_thumb_image = None
         self._log_line_count = 0
         self._info_request_id = 0
+        self._preview_after_id: str | None = None
+        self._last_previewed_url = ""
         self._tab_names: dict[str, str] = {}
         self.cancel_event = threading.Event()
         self.is_downloading = False
@@ -295,11 +297,19 @@ class VideoDownloaderApp(ctk.CTk):
     ) -> None:
         self.title(self._t("app_title"))
         self.title_label.configure(text=self._t("app_title"))
+        self._refresh_settings_button()
+        self.theme_label.configure(text=self._t("theme_label"))
+        self.lang_label.configure(text=self._t("lang_label"))
+        self.advanced_btn.configure(
+            text=self._t(
+                "advanced_hide" if self.advanced_frame.winfo_ismapped() else "advanced_show"
+            )
+        )
         self.url_heading_label.configure(text=self._t("url_heading"))
+        self.url_entry.configure(placeholder_text=self._t("url_placeholder"))
         self.info_btn.configure(text=self._t("info_btn"))
         self.paste_btn.configure(text=self._t("paste_btn"))
         self.batch_btn.configure(text=self._t("batch_btn"))
-        self.clear_btn.configure(text=self._t("clear_btn"))
         if not self.url_var.get().strip():
             self.preview_label.configure(text=self._t("preview_hint"))
 
@@ -350,6 +360,10 @@ class VideoDownloaderApp(ctk.CTk):
         if not self.is_downloading:
             self.status_label.configure(text=self._t("status_ready"))
 
+        current_tab = self.bottom_tabs.get()
+        current_key = next(
+            (k for k, name in self._tab_names.items() if name == current_tab), "history"
+        )
         for key, tr_key in (
             ("log", "tab_log"),
             ("queue", "tab_queue"),
@@ -363,6 +377,11 @@ class VideoDownloaderApp(ctk.CTk):
                     self._tab_names[key] = new_name
                 except Exception:
                     pass
+        # Renaming drops the tab view's selection; restore it.
+        try:
+            self.bottom_tabs.set(self._tab_names[current_key])
+        except Exception:
+            pass
 
         if self.bridge.is_running:
             self.bridge_badge.configure(
@@ -377,12 +396,20 @@ class VideoDownloaderApp(ctk.CTk):
         self._refresh_history_view()
 
     def _build_ui(self) -> None:
+        """Main window: link -> options -> download, with advanced options and
+        app settings folded away until asked for."""
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(5, weight=1)
+        secondary = {
+            "fg_color": "transparent",
+            "border_width": 1,
+            "text_color": ("gray15", "gray90"),
+        }
+        muted = ("gray40", "gray65")
 
-        # Header
+        # ── Header: title + settings toggle ───────────────────────────────
         header_frame = ctk.CTkFrame(self, fg_color="transparent")
-        header_frame.grid(row=0, column=0, padx=20, pady=(18, 8), sticky="ew")
+        header_frame.grid(row=0, column=0, padx=20, pady=(16, 6), sticky="ew")
         header_frame.grid_columnconfigure(0, weight=1)
 
         self.title_label = ctk.CTkLabel(
@@ -392,82 +419,91 @@ class VideoDownloaderApp(ctk.CTk):
         )
         self.title_label.grid(row=0, column=0, sticky="w")
 
-        subtitle_label = ctk.CTkLabel(
+        self.settings_btn = ctk.CTkButton(
             header_frame,
-            text=self._t("subtitle"),
-            font=ctk.CTkFont(size=12),
-            text_color=("gray40", "gray70"),
+            text=self._t("settings_btn"),
+            width=110,
+            height=30,
+            command=self._toggle_settings,
+            **secondary,
         )
-        subtitle_label.grid(row=1, column=0, sticky="w")
+        self.settings_btn.grid(row=0, column=1, sticky="e")
 
-        badge_frame = ctk.CTkFrame(header_frame, fg_color="transparent")
-        badge_frame.grid(row=0, column=1, rowspan=2, sticky="e")
+        # ── Settings panel (hidden by default) ────────────────────────────
+        self.settings_frame = ctk.CTkFrame(self)
+        self.settings_frame.grid(row=1, column=0, padx=20, pady=(0, 6), sticky="ew")
+        self.settings_frame.grid_columnconfigure(5, weight=1)
 
-        self.bridge_badge = ctk.CTkLabel(
-            badge_frame,
-            text=self._t("bridge_starting"),
-            font=ctk.CTkFont(size=11, weight="bold"),
-            corner_radius=6,
-            padx=9,
-            pady=4,
-        )
-        self.bridge_badge.pack(side="left", padx=(0, 6))
-
-        self.ffmpeg_badge = ctk.CTkLabel(
-            badge_frame,
-            text="FFmpeg: ...",
-            font=ctk.CTkFont(size=11, weight="bold"),
-            corner_radius=6,
-            padx=9,
-            pady=4,
-        )
-        self.ffmpeg_badge.pack(side="left", padx=(0, 6))
-
-        ytdlp_ver = getattr(yt_dlp.version, "__version__", "?")
-        self.update_ytdlp_btn = ctk.CTkButton(
-            badge_frame,
-            text=f"yt-dlp {ytdlp_ver} ↻",
-            width=116,
-            height=26,
-            font=ctk.CTkFont(size=11),
-            fg_color="transparent",
-            border_width=1,
-            text_color=("gray20", "gray85"),
-            command=self._update_ytdlp,
-        )
-        self.update_ytdlp_btn.pack(side="left", padx=(0, 6))
-
+        self.theme_label = ctk.CTkLabel(self.settings_frame, text=self._t("theme_label"))
+        self.theme_label.grid(row=0, column=0, padx=(14, 6), pady=(12, 6), sticky="w")
         t_map = self._theme_labels()
         t_rev = {v: k for k, v in t_map.items()}
         self.theme_menu = ctk.CTkOptionMenu(
-            badge_frame,
+            self.settings_frame,
             values=list(t_map.keys()),
-            width=76,
-            height=26,
-            font=ctk.CTkFont(size=11, weight="bold"),
+            width=96,
             command=self._on_theme_change,
         )
         self.theme_menu.set(t_rev.get(self.theme, self._t("theme_dark")))
-        self.theme_menu.pack(side="left", padx=(0, 6))
+        self.theme_menu.grid(row=0, column=1, padx=(0, 16), pady=(12, 6), sticky="w")
 
+        self.lang_label = ctk.CTkLabel(self.settings_frame, text=self._t("lang_label"))
+        self.lang_label.grid(row=0, column=2, padx=(0, 6), pady=(12, 6), sticky="w")
         self.lang_menu = ctk.CTkOptionMenu(
-            badge_frame,
+            self.settings_frame,
             values=list(SUPPORTED_LANGUAGES.values()),
-            width=60,
-            height=26,
-            font=ctk.CTkFont(size=11, weight="bold"),
+            width=70,
             command=self._on_language_change,
         )
         self.lang_menu.set(SUPPORTED_LANGUAGES.get(self.lang, "TR"))
-        self.lang_menu.pack(side="left")
+        self.lang_menu.grid(row=0, column=3, padx=(0, 16), pady=(12, 6), sticky="w")
 
-        # URL input card
-        url_frame = ctk.CTkFrame(self)
-        url_frame.grid(row=1, column=0, padx=20, pady=8, sticky="ew")
-        url_frame.grid_columnconfigure(0, weight=1)
+        self.minimize_to_tray_var = ctk.BooleanVar(
+            value=self.settings["minimize_to_tray"] if TRAY_AVAILABLE else False
+        )
+        self.tray_check = ctk.CTkCheckBox(
+            self.settings_frame,
+            text=self._t("tray_check"),
+            variable=self.minimize_to_tray_var,
+            state="normal" if TRAY_AVAILABLE else "disabled",
+            command=self._save_current_settings,
+        )
+        self.tray_check.grid(row=0, column=4, pady=(12, 6), sticky="w")
 
-        url_top = ctk.CTkFrame(url_frame, fg_color="transparent")
-        url_top.grid(row=0, column=0, columnspan=5, padx=14, pady=(10, 4), sticky="ew")
+        status_row = ctk.CTkFrame(self.settings_frame, fg_color="transparent")
+        status_row.grid(row=1, column=0, columnspan=6, padx=14, pady=(4, 12), sticky="w")
+        badge_style = {
+            "font": ctk.CTkFont(size=11, weight="bold"),
+            "corner_radius": 6,
+            "padx": 9,
+            "pady": 4,
+        }
+        self.bridge_badge = ctk.CTkLabel(
+            status_row, text=self._t("bridge_starting"), **badge_style
+        )
+        self.bridge_badge.pack(side="left", padx=(0, 6))
+        self.ffmpeg_badge = ctk.CTkLabel(status_row, text="FFmpeg: ...", **badge_style)
+        self.ffmpeg_badge.pack(side="left", padx=(0, 6))
+        ytdlp_ver = getattr(yt_dlp.version, "__version__", "?")
+        self.update_ytdlp_btn = ctk.CTkButton(
+            status_row,
+            text=f"yt-dlp {ytdlp_ver} ↻",
+            width=130,
+            height=26,
+            font=ctk.CTkFont(size=11),
+            command=self._update_ytdlp,
+            **secondary,
+        )
+        self.update_ytdlp_btn.pack(side="left")
+        self.settings_frame.grid_remove()
+
+        # ── Main card: link, preview, format, folder ──────────────────────
+        main_card = ctk.CTkFrame(self)
+        main_card.grid(row=2, column=0, padx=20, pady=6, sticky="ew")
+        main_card.grid_columnconfigure(0, weight=1)
+
+        url_top = ctk.CTkFrame(main_card, fg_color="transparent")
+        url_top.grid(row=0, column=0, padx=14, pady=(12, 4), sticky="ew")
         url_top.grid_columnconfigure(0, weight=1)
 
         self.url_heading_label = ctk.CTkLabel(
@@ -479,67 +515,65 @@ class VideoDownloaderApp(ctk.CTk):
             url_top,
             text=self._t("platform_label", name="—"),
             font=ctk.CTkFont(size=12),
-            text_color=("gray35", "gray70"),
+            text_color=muted,
         )
-        self.platform_label.grid(row=0, column=1, sticky="e")
+        self.platform_label.grid(row=0, column=1, sticky="e", padx=(0, 10))
+
+        self.batch_btn = ctk.CTkButton(
+            url_top,
+            text=self._t("batch_btn"),
+            width=90,
+            height=24,
+            font=ctk.CTkFont(size=11),
+            command=self._open_batch_dialog,
+            **secondary,
+        )
+        self.batch_btn.grid(row=0, column=2, sticky="e")
+
+        url_row = ctk.CTkFrame(main_card, fg_color="transparent")
+        url_row.grid(row=1, column=0, padx=14, pady=(0, 6), sticky="ew")
+        url_row.grid_columnconfigure(0, weight=1)
 
         self.url_var = ctk.StringVar()
         self.url_var.trace_add("write", self._on_url_change)
-
         self.url_entry = ctk.CTkEntry(
-            url_frame,
+            url_row,
             textvariable=self.url_var,
-            placeholder_text="https://www.youtube.com/watch?v=... / Instagram / TikTok",
-            height=38,
+            placeholder_text=self._t("url_placeholder"),
+            placeholder_text_color=("gray55", "gray45"),
+            height=42,
+            font=ctk.CTkFont(size=14),
         )
-        self.url_entry.grid(row=1, column=0, padx=(14, 6), pady=(0, 6), sticky="ew")
+        self.url_entry.grid(row=0, column=0, sticky="ew")
         self.url_entry.bind("<Return>", lambda _event: self._start_download())
 
-        self.info_btn = ctk.CTkButton(
-            url_frame,
-            text=self._t("info_btn"),
-            width=58,
-            height=38,
-            fg_color="transparent",
-            border_width=1,
-            text_color=("gray15", "gray90"),
-            command=self._fetch_preview,
+        self.clear_btn = ctk.CTkButton(
+            url_row, text="✕", width=42, height=42, command=self._clear_url, **secondary
         )
-        self.info_btn.grid(row=1, column=1, padx=3, pady=(0, 6))
+        self.clear_btn.grid(row=0, column=1, padx=(6, 0))
 
         self.paste_btn = ctk.CTkButton(
-            url_frame, text=self._t("paste_btn"), width=74, height=38, command=self._paste_url
+            url_row,
+            text=self._t("paste_btn"),
+            width=90,
+            height=42,
+            command=self._paste_url,
+            **secondary,
         )
-        self.paste_btn.grid(row=1, column=2, padx=3, pady=(0, 6))
+        self.paste_btn.grid(row=0, column=2, padx=(6, 0))
 
-        self.batch_btn = ctk.CTkButton(
-            url_frame,
-            text=self._t("batch_btn"),
-            width=64,
-            height=38,
-            fg_color="transparent",
-            border_width=1,
-            text_color=("gray15", "gray90"),
-            command=self._open_batch_dialog,
+        self.download_btn = ctk.CTkButton(
+            url_row,
+            text=self._t("download_start"),
+            width=130,
+            height=42,
+            font=ctk.CTkFont(size=15, weight="bold"),
+            command=self._start_download,
         )
-        self.batch_btn.grid(row=1, column=3, padx=3, pady=(0, 6))
+        self.download_btn.grid(row=0, column=3, padx=(6, 0))
 
-        self.clear_btn = ctk.CTkButton(
-            url_frame,
-            text=self._t("clear_btn"),
-            width=66,
-            height=38,
-            fg_color="transparent",
-            border_width=1,
-            text_color=("gray15", "gray90"),
-            command=self._clear_url,
-        )
-        self.clear_btn.grid(row=1, column=4, padx=(3, 14), pady=(0, 6))
-
-        preview_frame = ctk.CTkFrame(url_frame, fg_color="transparent")
-        preview_frame.grid(
-            row=2, column=0, columnspan=5, padx=14, pady=(0, 10), sticky="ew"
-        )
+        preview_frame = ctk.CTkFrame(main_card, fg_color="transparent")
+        preview_frame.grid(row=2, column=0, padx=14, pady=(0, 8), sticky="ew")
         preview_frame.grid_columnconfigure(1, weight=1)
 
         self.preview_thumb_label = ctk.CTkLabel(preview_frame, text="", width=0)
@@ -548,68 +582,154 @@ class VideoDownloaderApp(ctk.CTk):
         self.preview_label = ctk.CTkLabel(
             preview_frame,
             text=self._t("preview_hint"),
-            font=ctk.CTkFont(size=11),
-            text_color=("gray40", "gray65"),
+            font=ctk.CTkFont(size=12),
+            text_color=muted,
             anchor="w",
             justify="left",
         )
         self.preview_label.grid(row=0, column=1, sticky="ew")
 
-        # Format, quality & folder options card
-        options_frame = ctk.CTkFrame(self)
-        options_frame.grid(row=2, column=0, padx=20, pady=8, sticky="ew")
-        options_frame.grid_columnconfigure(1, weight=1)
+        self.info_btn = ctk.CTkButton(
+            preview_frame,
+            text=self._t("info_btn"),
+            width=70,
+            height=24,
+            font=ctk.CTkFont(size=11),
+            command=self._fetch_preview,
+            **secondary,
+        )
+        self.info_btn.grid(row=0, column=2, sticky="e", padx=(8, 0))
+
+        # Format + quality
+        format_row = ctk.CTkFrame(main_card, fg_color="transparent")
+        format_row.grid(row=3, column=0, padx=14, pady=4, sticky="ew")
 
         self.format_label = ctk.CTkLabel(
-            options_frame, text=self._t("format_label"), font=ctk.CTkFont(weight="bold")
+            format_row, text=self._t("format_label"), font=ctk.CTkFont(weight="bold")
         )
-        self.format_label.grid(row=0, column=0, padx=(14, 10), pady=(12, 6), sticky="w")
+        self.format_label.pack(side="left", padx=(0, 8))
 
         fmt_map = self._format_labels()
         self.format_seg = ctk.CTkSegmentedButton(
-            options_frame,
+            format_row,
             values=list(fmt_map.values()),
             command=self._on_format_change,
+            width=320,
+            dynamic_resizing=False,
         )
         initial_format = fmt_map.get(self.settings["media_type"], fmt_map["mp4"])
         self.format_seg.set(initial_format)
-        self.format_seg.grid(row=0, column=1, padx=4, pady=(12, 6), sticky="w")
-
-        quality_box = ctk.CTkFrame(options_frame, fg_color="transparent")
-        quality_box.grid(row=0, column=2, columnspan=2, padx=(8, 14), pady=(12, 6), sticky="e")
+        self.format_seg.pack(side="left", padx=(0, 16))
 
         self.quality_label = ctk.CTkLabel(
-            quality_box, text=self._t("quality_label"), font=ctk.CTkFont(weight="bold")
+            format_row, text=self._t("quality_label"), font=ctk.CTkFont(weight="bold")
         )
-        self.quality_label.pack(side="left", padx=(0, 6))
+        self.quality_label.pack(side="left", padx=(0, 8))
         self.quality_menu = ctk.CTkOptionMenu(
-            quality_box,
+            format_row,
             values=[self._quality_display(v) for v in QUALITY_VALUES_CANONICAL],
-            width=96,
+            width=110,
             command=lambda _val: self._save_current_settings(),
         )
         self.quality_menu.set(self._quality_display(self.settings["quality"]))
-        self.quality_menu.pack(side="left", padx=(0, 8))
+        self.quality_menu.pack(side="left")
 
-        self.bitrate_label = ctk.CTkLabel(
-            quality_box, text=self._t("bitrate_label"), font=ctk.CTkFont(weight="bold")
+        # Folder
+        folder_row = ctk.CTkFrame(main_card, fg_color="transparent")
+        folder_row.grid(row=4, column=0, padx=14, pady=(8, 4), sticky="ew")
+        folder_row.grid_columnconfigure(1, weight=1)
+
+        self.folder_label = ctk.CTkLabel(
+            folder_row, text=self._t("folder_label"), font=ctk.CTkFont(weight="bold")
         )
+        self.folder_label.grid(row=0, column=0, padx=(0, 8), sticky="w")
+
+        self.dir_var = ctk.StringVar(value=self.settings["output_dir"])
+        self.dir_entry = ctk.CTkEntry(folder_row, textvariable=self.dir_var, height=32)
+        self.dir_entry.grid(row=0, column=1, sticky="ew")
+
+        self.browse_btn = ctk.CTkButton(
+            folder_row,
+            text=self._t("browse_btn"),
+            width=80,
+            height=32,
+            command=self._choose_folder,
+            **secondary,
+        )
+        self.browse_btn.grid(row=0, column=2, padx=(6, 0))
+
+        self.open_dir_btn = ctk.CTkButton(
+            folder_row,
+            text=self._t("open_btn"),
+            width=80,
+            height=32,
+            command=self._open_folder,
+            **secondary,
+        )
+        self.open_dir_btn.grid(row=0, column=3, padx=(6, 0))
+
+        self.advanced_btn = ctk.CTkButton(
+            main_card,
+            text=self._t("advanced_show"),
+            height=26,
+            anchor="w",
+            fg_color="transparent",
+            hover_color=("gray85", "gray25"),
+            text_color=("gray25", "gray75"),
+            command=self._toggle_advanced,
+        )
+        self.advanced_btn.grid(row=5, column=0, padx=8, pady=(2, 8), sticky="w")
+
+        # ── Advanced panel (hidden by default) ────────────────────────────
+        self.advanced_frame = ctk.CTkFrame(main_card, fg_color="transparent")
+        self.advanced_frame.grid(row=6, column=0, padx=14, pady=(0, 12), sticky="ew")
+
+        # Clip range (no textvariable so faint placeholder_text renders!)
+        clip_frame = ctk.CTkFrame(self.advanced_frame, fg_color="transparent")
+        clip_frame.pack(fill="x", pady=(0, 6))
+        self.clip_label = ctk.CTkLabel(
+            clip_frame, text=self._t("clip_label"), font=ctk.CTkFont(weight="bold")
+        )
+        self.clip_label.pack(side="left", padx=(0, 8))
+        self.clip_start_entry = ctk.CTkEntry(
+            clip_frame,
+            placeholder_text=self._t("clip_start_ph"),
+            placeholder_text_color=("gray55", "gray45"),
+            width=80,
+            height=30,
+        )
+        self.clip_start_entry.pack(side="left")
+        ctk.CTkLabel(clip_frame, text="—", padx=6).pack(side="left")
+        self.clip_end_entry = ctk.CTkEntry(
+            clip_frame,
+            placeholder_text=self._t("clip_end_ph"),
+            placeholder_text_color=("gray55", "gray45"),
+            width=80,
+            height=30,
+        )
+        self.clip_end_entry.pack(side="left", padx=(0, 8))
+        self.clip_hint_label = ctk.CTkLabel(
+            clip_frame, text=self._t("clip_hint"), font=ctk.CTkFont(size=11), text_color=muted
+        )
+        self.clip_hint_label.pack(side="left")
+
+        tuning_frame = ctk.CTkFrame(self.advanced_frame, fg_color="transparent")
+        tuning_frame.pack(fill="x", pady=6)
+        self.bitrate_label = ctk.CTkLabel(tuning_frame, text=self._t("bitrate_label"))
         self.bitrate_label.pack(side="left", padx=(0, 6))
         self.bitrate_menu = ctk.CTkOptionMenu(
-            quality_box,
+            tuning_frame,
             values=["128k", "192k", "320k"],
             width=82,
             command=lambda _val: self._save_current_settings(),
         )
         self.bitrate_menu.set(f"{self.settings['audio_bitrate']}k")
-        self.bitrate_menu.pack(side="left", padx=(0, 8))
+        self.bitrate_menu.pack(side="left", padx=(0, 16))
 
-        self.fragments_label = ctk.CTkLabel(
-            quality_box, text=self._t("fragments_label"), font=ctk.CTkFont(weight="bold")
-        )
+        self.fragments_label = ctk.CTkLabel(tuning_frame, text=self._t("fragments_label"))
         self.fragments_label.pack(side="left", padx=(0, 6))
         self.fragments_menu = ctk.CTkOptionMenu(
-            quality_box,
+            tuning_frame,
             values=[
                 str(n)
                 for n in range(MIN_CONCURRENT_FRAGMENTS, MAX_CONCURRENT_FRAGMENTS + 1)
@@ -618,87 +738,34 @@ class VideoDownloaderApp(ctk.CTk):
             command=lambda _val: self._save_current_settings(),
         )
         self.fragments_menu.set(str(self.settings["concurrent_fragments"]))
-        self.fragments_menu.pack(side="left")
+        self.fragments_menu.pack(side="left", padx=(0, 16))
 
-        # Clip range & edit compatibility row (no textvariable so faint placeholder_text renders!)
-        self.clip_label = ctk.CTkLabel(
-            options_frame, text=self._t("clip_label"), font=ctk.CTkFont(weight="bold")
-        )
-        self.clip_label.grid(row=1, column=0, padx=(14, 10), pady=6, sticky="w")
-
-        clip_frame = ctk.CTkFrame(options_frame, fg_color="transparent")
-        clip_frame.grid(row=1, column=1, columnspan=3, padx=(4, 14), pady=6, sticky="ew")
-
-        self.clip_start_entry = ctk.CTkEntry(
-            clip_frame,
-            placeholder_text=self._t("clip_start_ph"),
-            placeholder_text_color=("gray55", "gray45"),
+        self.cookie_label = ctk.CTkLabel(tuning_frame, text=self._t("cookie_label"))
+        self.cookie_label.pack(side="left", padx=(0, 6))
+        c_map = self._cookie_labels()
+        c_rev = {v: k for k, v in c_map.items()}
+        self.cookie_menu = ctk.CTkOptionMenu(
+            tuning_frame,
+            values=list(c_map.keys()),
             width=110,
-            height=30,
+            command=lambda _val: self._save_current_settings(),
         )
-        self.clip_start_entry.pack(side="left")
-
-        ctk.CTkLabel(clip_frame, text="—", padx=6).pack(side="left")
-
-        self.clip_end_entry = ctk.CTkEntry(
-            clip_frame,
-            placeholder_text=self._t("clip_end_ph"),
-            placeholder_text_color=("gray55", "gray45"),
-            width=110,
-            height=30,
+        self.cookie_menu.set(
+            c_rev.get(self.settings["cookies_from_browser"], self._t("cookie_none"))
         )
-        self.clip_end_entry.pack(side="left", padx=(0, 8))
+        self.cookie_menu.pack(side="left")
 
-        self.clip_hint_label = ctk.CTkLabel(
-            clip_frame,
-            text=self._t("clip_hint"),
-            font=ctk.CTkFont(size=11),
-            text_color=("gray40", "gray65"),
-        )
-        self.clip_hint_label.pack(side="left", padx=(0, 14))
+        flags_frame = ctk.CTkFrame(self.advanced_frame, fg_color="transparent")
+        flags_frame.pack(fill="x", pady=(6, 0))
 
         self.edit_compat_var = ctk.BooleanVar(value=self.settings["edit_compatible"])
         self.edit_compat_check = ctk.CTkCheckBox(
-            clip_frame,
+            flags_frame,
             text=self._t("edit_compat"),
             variable=self.edit_compat_var,
             command=self._save_current_settings,
         )
-        self.edit_compat_check.pack(side="left")
-
-        # Folder row
-        self.folder_label = ctk.CTkLabel(
-            options_frame, text=self._t("folder_label"), font=ctk.CTkFont(weight="bold")
-        )
-        self.folder_label.grid(row=2, column=0, padx=(14, 10), pady=6, sticky="w")
-
-        self.dir_var = ctk.StringVar(value=self.settings["output_dir"])
-        self.dir_entry = ctk.CTkEntry(options_frame, textvariable=self.dir_var, height=32)
-        self.dir_entry.grid(row=2, column=1, columnspan=2, padx=(4, 6), pady=6, sticky="ew")
-
-        dir_btn_frame = ctk.CTkFrame(options_frame, fg_color="transparent")
-        dir_btn_frame.grid(row=2, column=3, padx=(0, 14), pady=6, sticky="e")
-
-        self.browse_btn = ctk.CTkButton(
-            dir_btn_frame, text=self._t("browse_btn"), width=56, height=32, command=self._choose_folder
-        )
-        self.browse_btn.pack(side="left", padx=(0, 6))
-
-        self.open_dir_btn = ctk.CTkButton(
-            dir_btn_frame,
-            text=self._t("open_btn"),
-            width=56,
-            height=32,
-            fg_color="transparent",
-            border_width=1,
-            text_color=("gray15", "gray90"),
-            command=self._open_folder,
-        )
-        self.open_dir_btn.pack(side="left")
-
-        # Checkboxes & cookies row
-        flags_frame = ctk.CTkFrame(options_frame, fg_color="transparent")
-        flags_frame.grid(row=3, column=0, columnspan=2, padx=14, pady=(4, 12), sticky="w")
+        self.edit_compat_check.pack(side="left", padx=(0, 14))
 
         self.playlist_var = ctk.BooleanVar(value=self.settings["allow_playlist"])
         self.playlist_check = ctk.CTkCheckBox(
@@ -707,7 +774,7 @@ class VideoDownloaderApp(ctk.CTk):
             variable=self.playlist_var,
             command=self._save_current_settings,
         )
-        self.playlist_check.pack(side="left", padx=(0, 12))
+        self.playlist_check.pack(side="left", padx=(0, 14))
 
         self.subtitles_var = ctk.BooleanVar(value=self.settings["subtitles"])
         self.subtitles_check = ctk.CTkCheckBox(
@@ -716,7 +783,7 @@ class VideoDownloaderApp(ctk.CTk):
             variable=self.subtitles_var,
             command=self._save_current_settings,
         )
-        self.subtitles_check.pack(side="left", padx=(0, 10))
+        self.subtitles_check.pack(side="left", padx=(0, 14))
 
         self.sponsorblock_var = ctk.BooleanVar(value=self.settings["sponsorblock"])
         self.sponsorblock_check = ctk.CTkCheckBox(
@@ -725,99 +792,45 @@ class VideoDownloaderApp(ctk.CTk):
             variable=self.sponsorblock_var,
             command=self._save_current_settings,
         )
-        self.sponsorblock_check.pack(side="left", padx=(0, 10))
+        self.sponsorblock_check.pack(side="left")
 
-        self.minimize_to_tray_var = ctk.BooleanVar(
-            value=self.settings["minimize_to_tray"] if TRAY_AVAILABLE else False
-        )
-        self.tray_check = ctk.CTkCheckBox(
-            flags_frame,
-            text=self._t("tray_check"),
-            variable=self.minimize_to_tray_var,
-            state="normal" if TRAY_AVAILABLE else "disabled",
-            command=self._save_current_settings,
-        )
-        self.tray_check.pack(side="left")
-
-        self.cookie_label = ctk.CTkLabel(
-            options_frame, text=self._t("cookie_label"), font=ctk.CTkFont(weight="bold")
-        )
-        self.cookie_label.grid(row=3, column=2, padx=(10, 6), pady=(4, 12), sticky="e")
-
-        c_map = self._cookie_labels()
-        c_rev = {v: k for k, v in c_map.items()}
-        self.cookie_menu = ctk.CTkOptionMenu(
-            options_frame,
-            values=list(c_map.keys()),
-            width=116,
-            command=lambda _val: self._save_current_settings(),
-        )
-        self.cookie_menu.set(
-            c_rev.get(self.settings["cookies_from_browser"], self._t("cookie_none"))
-        )
-        self.cookie_menu.grid(row=3, column=3, padx=(0, 14), pady=(4, 12), sticky="e")
-
+        self.advanced_frame.grid_remove()
         self._sync_format_controls(initial_format)
 
-        # Action buttons
-        action_frame = ctk.CTkFrame(self, fg_color="transparent")
-        action_frame.grid(row=3, column=0, padx=20, pady=8, sticky="ew")
-        action_frame.grid_columnconfigure(0, weight=1)
+        # ── Progress: bar, status, contextual cancel / retry ──────────────
+        progress_frame = ctk.CTkFrame(self, fg_color="transparent")
+        progress_frame.grid(row=3, column=0, padx=20, pady=(8, 4), sticky="ew")
+        progress_frame.grid_columnconfigure(0, weight=1)
 
-        self.download_btn = ctk.CTkButton(
-            action_frame,
-            text=self._t("download_start"),
-            height=42,
-            font=ctk.CTkFont(size=15, weight="bold"),
-            command=self._start_download,
-        )
-        self.download_btn.grid(row=0, column=0, padx=(0, 8), sticky="ew")
-
-        self.clear_queue_btn = ctk.CTkButton(
-            action_frame,
-            text=self._t("queue_clear"),
-            width=136,
-            height=42,
-            fg_color="transparent",
-            border_width=1,
-            text_color=("gray15", "gray90"),
-            state="disabled",
-            command=self._clear_queue,
-        )
-        self.clear_queue_btn.grid(row=0, column=1, padx=(0, 8))
-
-        self.retry_btn = ctk.CTkButton(
-            action_frame,
-            text=self._t("retry_btn"),
-            width=100,
-            height=42,
-            fg_color="#d97706",
-            hover_color="#b45309",
-            state="disabled",
-            command=self._retry_last_failed,
-        )
-        self.retry_btn.grid(row=0, column=2, padx=(0, 8))
+        self.progress_bar = ctk.CTkProgressBar(progress_frame, height=12)
+        self.progress_bar.set(0)
+        self.progress_bar.grid(row=0, column=0, sticky="ew")
 
         self.cancel_btn = ctk.CTkButton(
-            action_frame,
+            progress_frame,
             text=self._t("cancel_btn"),
             width=88,
-            height=42,
+            height=30,
             fg_color="#b91c1c",
             hover_color="#991b1b",
             state="disabled",
             command=self._cancel_download,
         )
-        self.cancel_btn.grid(row=0, column=3)
+        self.cancel_btn.grid(row=0, column=1, rowspan=2, padx=(10, 0))
+        self.cancel_btn.grid_remove()
 
-        # Progress bar & status
-        progress_frame = ctk.CTkFrame(self, fg_color="transparent")
-        progress_frame.grid(row=4, column=0, padx=20, pady=(4, 6), sticky="ew")
-        progress_frame.grid_columnconfigure(0, weight=1)
-
-        self.progress_bar = ctk.CTkProgressBar(progress_frame, height=14)
-        self.progress_bar.set(0)
-        self.progress_bar.grid(row=0, column=0, columnspan=2, sticky="ew")
+        self.retry_btn = ctk.CTkButton(
+            progress_frame,
+            text=self._t("retry_btn"),
+            width=100,
+            height=30,
+            fg_color="#d97706",
+            hover_color="#b45309",
+            state="disabled",
+            command=self._retry_last_failed,
+        )
+        self.retry_btn.grid(row=0, column=2, rowspan=2, padx=(10, 0))
+        self.retry_btn.grid_remove()
 
         self.status_label = ctk.CTkLabel(
             progress_frame,
@@ -826,41 +839,18 @@ class VideoDownloaderApp(ctk.CTk):
             text_color=("gray35", "gray75"),
             anchor="w",
         )
-        self.status_label.grid(row=1, column=0, pady=(6, 0), sticky="ew")
+        self.status_label.grid(row=1, column=0, pady=(4, 0), sticky="ew")
 
-        self.clear_log_btn = ctk.CTkButton(
-            progress_frame,
-            text=self._t("clear_log_btn"),
-            width=94,
-            height=24,
-            font=ctk.CTkFont(size=11),
-            fg_color="transparent",
-            border_width=1,
-            text_color=("gray30", "gray75"),
-            command=self._clear_log,
-        )
-        self.clear_log_btn.grid(row=1, column=1, pady=(6, 0), padx=(8, 0), sticky="e")
-
-        # Tabbed bottom area: Log, Queue, History
+        # ── Bottom tabs: History first, then Queue and Log ────────────────
         self.bottom_tabs = ctk.CTkTabview(self, height=180)
-        self.bottom_tabs.grid(row=5, column=0, padx=20, pady=(2, 16), sticky="nsew")
+        self.bottom_tabs.grid(row=5, column=0, padx=20, pady=(0, 14), sticky="nsew")
 
         self._tab_names = {
-            "log": self._t("tab_log"),
-            "queue": self._t("tab_queue"),
             "history": self._t("tab_history"),
+            "queue": self._t("tab_queue"),
+            "log": self._t("tab_log"),
         }
-        log_tab = self.bottom_tabs.add(self._tab_names["log"])
-        log_tab.grid_columnconfigure(0, weight=1)
-        log_tab.grid_rowconfigure(0, weight=1)
-        self.log_box = ctk.CTkTextbox(log_tab, state="disabled")
-        self.log_box.grid(row=0, column=0, sticky="nsew")
-
-        queue_tab = self.bottom_tabs.add(self._tab_names["queue"])
-        queue_tab.grid_columnconfigure(0, weight=1)
-        queue_tab.grid_rowconfigure(0, weight=1)
-        self.queue_scroll = ctk.CTkScrollableFrame(queue_tab)
-        self.queue_scroll.grid(row=0, column=0, sticky="nsew")
+        small_btn = {"height": 24, "font": ctk.CTkFont(size=11), **secondary}
 
         history_tab = self.bottom_tabs.add(self._tab_names["history"])
         history_tab.grid_columnconfigure(0, weight=1)
@@ -872,7 +862,7 @@ class VideoDownloaderApp(ctk.CTk):
             hist_toolbar,
             text=self._t("history_count", count=0),
             font=ctk.CTkFont(size=11),
-            text_color=("gray35", "gray70"),
+            text_color=muted,
         )
         self.history_count_label.grid(row=0, column=0, sticky="w", padx=(0, 8))
         self.history_search_entry = ctk.CTkEntry(
@@ -889,16 +879,57 @@ class VideoDownloaderApp(ctk.CTk):
             hist_toolbar,
             text=self._t("history_clear"),
             width=110,
-            height=24,
-            font=ctk.CTkFont(size=11),
-            fg_color="transparent",
-            border_width=1,
-            text_color=("gray30", "gray75"),
             command=self._clear_history,
+            **small_btn,
         )
         self.clear_history_btn.grid(row=0, column=2, sticky="e")
         self.history_scroll = ctk.CTkScrollableFrame(history_tab)
         self.history_scroll.grid(row=1, column=0, sticky="nsew")
+
+        queue_tab = self.bottom_tabs.add(self._tab_names["queue"])
+        queue_tab.grid_columnconfigure(0, weight=1)
+        queue_tab.grid_rowconfigure(1, weight=1)
+        self.clear_queue_btn = ctk.CTkButton(
+            queue_tab,
+            text=self._t("queue_clear"),
+            width=136,
+            state="disabled",
+            command=self._clear_queue,
+            **small_btn,
+        )
+        self.clear_queue_btn.grid(row=0, column=0, sticky="e", pady=(0, 4))
+        self.queue_scroll = ctk.CTkScrollableFrame(queue_tab)
+        self.queue_scroll.grid(row=1, column=0, sticky="nsew")
+
+        log_tab = self.bottom_tabs.add(self._tab_names["log"])
+        log_tab.grid_columnconfigure(0, weight=1)
+        log_tab.grid_rowconfigure(1, weight=1)
+        self.clear_log_btn = ctk.CTkButton(
+            log_tab,
+            text=self._t("clear_log_btn"),
+            width=94,
+            command=self._clear_log,
+            **small_btn,
+        )
+        self.clear_log_btn.grid(row=0, column=0, sticky="e", pady=(0, 4))
+        self.log_box = ctk.CTkTextbox(log_tab, state="disabled")
+        self.log_box.grid(row=1, column=0, sticky="nsew")
+
+        self.bottom_tabs.set(self._tab_names["history"])
+
+    def _toggle_settings(self) -> None:
+        if self.settings_frame.winfo_ismapped():
+            self.settings_frame.grid_remove()
+        else:
+            self.settings_frame.grid()
+
+    def _toggle_advanced(self) -> None:
+        if self.advanced_frame.winfo_ismapped():
+            self.advanced_frame.grid_remove()
+            self.advanced_btn.configure(text=self._t("advanced_show"))
+        else:
+            self.advanced_frame.grid()
+            self.advanced_btn.configure(text=self._t("advanced_hide"))
 
     def _apply_window_icon(self) -> None:
         base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -1370,7 +1401,15 @@ class VideoDownloaderApp(ctk.CTk):
         except Exception as exc:
             self._append_log(f"Klasörde gösterilemedi: {exc}")
 
+    def _refresh_settings_button(self) -> None:
+        """Flag missing FFmpeg on the settings button, since its badge is hidden."""
+        text = self._t("settings_btn")
+        if not is_ffmpeg_available():
+            text += " ⚠"
+        self.settings_btn.configure(text=text)
+
     def _update_ffmpeg_status(self) -> None:
+        self._refresh_settings_button()
         if is_ffmpeg_available():
             self.ffmpeg_badge.configure(
                 text=self._t("ffmpeg_ready"),
@@ -1419,6 +1458,29 @@ class VideoDownloaderApp(ctk.CTk):
             return
         platform_name = detect_platform(url)
         self.platform_label.configure(text=self._t("platform_label", name=platform_name))
+        self._schedule_auto_preview()
+
+    def _schedule_auto_preview(self) -> None:
+        """Fetch the preview on its own shortly after a valid link is entered."""
+        if self._preview_after_id is not None:
+            try:
+                self.after_cancel(self._preview_after_id)
+            except Exception:
+                pass
+            self._preview_after_id = None
+        url = self.url_var.get().strip()
+        # Queue processing also sets the URL; do not compete with a download.
+        if self.is_downloading or not is_valid_http_url(url):
+            return
+        if url == self._last_previewed_url:
+            return
+        self._preview_after_id = self.after(700, self._run_auto_preview)
+
+    def _run_auto_preview(self) -> None:
+        self._preview_after_id = None
+        url = self.url_var.get().strip()
+        if url and url != self._last_previewed_url and not self.is_downloading:
+            self._fetch_preview()
 
     def _fetch_preview(self) -> None:
         url = self.url_var.get().strip()
@@ -1427,6 +1489,7 @@ class VideoDownloaderApp(ctk.CTk):
             self._clear_preview_thumbnail()
             return
 
+        self._last_previewed_url = url
         self._info_request_id += 1
         req_id = self._info_request_id
         cookies_browser = self._get_cookie_browser()
@@ -1668,7 +1731,20 @@ class VideoDownloaderApp(ctk.CTk):
             state="normal",
         )
         self.cancel_btn.configure(state="normal" if busy else "disabled")
+        if busy:
+            self.cancel_btn.grid()
+            self._set_retry_visible(False)
+        else:
+            self.cancel_btn.grid_remove()
         self._update_queue_status()
+
+    def _set_retry_visible(self, visible: bool) -> None:
+        if visible:
+            self.retry_btn.configure(state="normal")
+            self.retry_btn.grid()
+        else:
+            self.retry_btn.configure(state="disabled")
+            self.retry_btn.grid_remove()
 
     def _start_download(self) -> None:
         url = self.url_var.get().strip()
@@ -1753,7 +1829,7 @@ class VideoDownloaderApp(ctk.CTk):
             return
         opts = self._last_failed_options
         self._last_failed_options = None
-        self.retry_btn.configure(state="disabled")
+        self._set_retry_visible(False)
         if self.is_downloading:
             self.download_queue.append(opts)
             self._append_log(f"Tekrar denemek için kuyruğa eklendi: {opts.url}")
@@ -1815,7 +1891,7 @@ class VideoDownloaderApp(ctk.CTk):
         completed_opts = self._current_options
         self._current_options = None
         self._last_failed_options = None
-        self.retry_btn.configure(state="disabled")
+        self._set_retry_visible(False)
         self._set_busy(False)
         name = os.path.basename(saved_path)
         self.status_label.configure(text=self._t("status_done", name=name))
@@ -1843,8 +1919,9 @@ class VideoDownloaderApp(ctk.CTk):
         self._current_options = None
         if failed_opts is not None:
             self._last_failed_options = failed_opts
-            self.retry_btn.configure(state="normal")
         self._set_busy(False)
+        if failed_opts is not None:
+            self._set_retry_visible(True)
         self.status_label.configure(text=self._t("status_failed"))
         self._append_log(f"İndirme hatası: {error_msg}")
         self._process_next_in_queue()
