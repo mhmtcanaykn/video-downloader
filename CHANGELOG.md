@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here.
 
+## [Unreleased]
+### Added
+- **Any-site downloads:** When no `yt-dlp` extractor supports a page, the app scans its HTML (`<video>`/`<source>`, `og:video`, inline-script stream URLs, player iframes) and tries the streams it finds, HLS/DASH first.
+- **Extension stream fallback:** The ⬇ button and the popup's page download send the streams the extension captured in that tab; the app tries them, with each stream's real `Referer`/`Origin`, if the page itself cannot be extracted.
+- **Browser impersonation:** `curl_cffi` dependency; Cloudflare-blocked pages are retried as a real browser.
+- **Iframe players:** The floating button appears on pages whose player sits in an iframe once a stream has been captured.
+- **More stream types:** Smooth Streaming (`.ism/manifest`), HDS (`.f4m`), MKV and MOV; MPEG-TS segments are ignored.
+- **Site names:** The platform label names the matching `yt-dlp` extractor (e.g. `vimeo`, `dailymotion`).
+- **Readable file names:** Files saved from raw stream URLs are named after the page title, then the browser tab title, then the page URL's slug, instead of the stream's random token.
+- **Parallel fragments:** New `Parallel parts` setting (1-16, default 8) downloads HLS/DASH segments concurrently instead of one at a time.
+- **Player-pinned button:** The extension's ⬇ button sits on the player's top-right corner and follows it on scroll/resize, instead of the window's bottom-right.
+- **Custom extractors:** `yt_dlp_plugins/extractor/` with a template for site-specific plugins.
+
 ## [v1.2.0] - 2026-12-18
 ### Added
 - **Batch URL Import:** Multi-line paste and `.txt` file import dialog (`Toplu` / `Batch`) with deduplication and validation.

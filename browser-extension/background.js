@@ -1,7 +1,11 @@
 const BRIDGE_BASE = "http://127.0.0.1:47892";
 const MAX_STREAMS_PER_TAB = 12;
 const STREAM_KEY_PREFIX = "tabStreams:";
+const MAX_FALLBACK_STREAMS = 8;
 const tabWriteChains = new Map();
+// requestId -> { referer, origin } as the browser really sent them.
+const pendingRequestHeaders = new Map();
+const MAX_PENDING_REQUESTS = 500;
 
 function enqueueTabWrite(tabId, fn) {
   const prev = tabWriteChains.get(tabId) || Promise.resolve();
@@ -67,17 +71,40 @@ function classifyMediaUrl(url, contentType = "") {
   const lowerUrl = url.toLowerCase();
   const lowerType = contentType.toLowerCase();
 
-  if (lowerUrl.includes(".m3u8") || lowerType.includes("mpegurl")) {
+  let path = lowerUrl;
+  try {
+    path = new URL(url).pathname.toLowerCase();
+  } catch {
+    // Keep the full URL
+  }
+
+  if (path.endsWith(".m3u8") || lowerUrl.includes(".m3u8?") || lowerType.includes("mpegurl")) {
     return "HLS (.m3u8)";
   }
-  if (lowerUrl.includes(".mpd") || lowerType.includes("dash+xml")) {
+  if (path.endsWith(".mpd") || lowerUrl.includes(".mpd?") || lowerType.includes("dash+xml")) {
     return "DASH (.mpd)";
   }
-  if (lowerUrl.includes(".mp4") || lowerType.includes("video/mp4")) {
+  if (/\.isml?\/manifest/.test(path) || lowerType.includes("vnd.ms-sstr+xml")) {
+    return "Smooth Streaming (.ism)";
+  }
+  if (path.endsWith(".f4m") || lowerType.includes("f4m")) {
+    return "HDS (.f4m)";
+  }
+  // MPEG-TS parts are segments of an HLS stream, never a whole video.
+  if (lowerType.includes("mp2t")) {
+    return null;
+  }
+  if (path.endsWith(".mp4") || path.endsWith(".m4v") || lowerType.includes("video/mp4")) {
     return "MP4";
   }
-  if (lowerUrl.includes(".webm") || lowerType.includes("video/webm")) {
+  if (path.endsWith(".webm") || lowerType.includes("video/webm")) {
     return "WebM";
+  }
+  if (path.endsWith(".mkv") || lowerType.includes("matroska")) {
+    return "MKV";
+  }
+  if (path.endsWith(".mov") || lowerType.includes("quicktime")) {
+    return "MOV";
   }
   if (lowerType.startsWith("video/")) {
     return "Video";
@@ -85,7 +112,49 @@ function classifyMediaUrl(url, contentType = "") {
   return null;
 }
 
-function recordStream(tabId, url, label, referer = "") {
+function isManifestLabel(label) {
+  return /HLS|DASH|Smooth|HDS/.test(label || "");
+}
+
+function rememberRequestHeaders(details) {
+  const headers = details.requestHeaders || [];
+  const find = (name) => {
+    const h = headers.find((x) => x.name.toLowerCase() === name);
+    return h ? h.value || "" : "";
+  };
+  if (pendingRequestHeaders.size >= MAX_PENDING_REQUESTS) {
+    const oldest = pendingRequestHeaders.keys().next().value;
+    pendingRequestHeaders.delete(oldest);
+  }
+  pendingRequestHeaders.set(details.requestId, {
+    referer: find("referer"),
+    origin: find("origin"),
+  });
+}
+
+const sendHeadersFilter = {
+  urls: ["http://*/*", "https://*/*"],
+  types: ["media", "xmlhttprequest", "other"],
+};
+try {
+  // Chrome hides Referer/Origin unless "extraHeaders" is requested.
+  chrome.webRequest.onSendHeaders.addListener(rememberRequestHeaders, sendHeadersFilter, [
+    "requestHeaders",
+    "extraHeaders",
+  ]);
+} catch {
+  chrome.webRequest.onSendHeaders.addListener(rememberRequestHeaders, sendHeadersFilter, [
+    "requestHeaders",
+  ]);
+}
+
+for (const event of [chrome.webRequest.onCompleted, chrome.webRequest.onErrorOccurred]) {
+  event.addListener((details) => pendingRequestHeaders.delete(details.requestId), {
+    urls: ["http://*/*", "https://*/*"],
+  });
+}
+
+function recordStream(tabId, url, label, referer = "", origin = "") {
   if (tabId < 0 || !url.startsWith("http")) return;
   if (isSegmentChunk(url)) return;
 
@@ -93,7 +162,7 @@ function recordStream(tabId, url, label, referer = "") {
     const list = await getTabStreams(tabId);
     if (list.some((item) => item.url === url)) return;
 
-    list.unshift({ url, label, referer, timestamp: Date.now() });
+    list.unshift({ url, label, referer, origin, timestamp: Date.now() });
     if (list.length > MAX_STREAMS_PER_TAB) {
       list.pop();
     }
@@ -101,6 +170,8 @@ function recordStream(tabId, url, label, referer = "") {
 
     chrome.action.setBadgeText({ tabId, text: String(list.length) }).catch(() => {});
     chrome.action.setBadgeBackgroundColor({ tabId, color: "#2563eb" }).catch(() => {});
+    // Let the top frame show its button even when the player sits in an iframe.
+    chrome.tabs.sendMessage(tabId, { type: "STREAMS_UPDATED" }, { frameId: 0 }).catch(() => {});
   });
 }
 
@@ -111,10 +182,14 @@ chrome.webRequest.onHeadersReceived.addListener(
     const ctHeader = headers.find((h) => h.name.toLowerCase() === "content-type");
     const contentType = ctHeader ? ctHeader.value || "" : "";
 
+    const sent = pendingRequestHeaders.get(details.requestId) || {};
+    pendingRequestHeaders.delete(details.requestId);
+
     const label = classifyMediaUrl(details.url, contentType);
     if (label) {
-      const referer = details.documentUrl || details.initiator || "";
-      recordStream(details.tabId, details.url, label, referer);
+      const referer = sent.referer || details.documentUrl || details.initiator || "";
+      const origin = sent.origin || details.initiator || "";
+      recordStream(details.tabId, details.url, label, referer, origin);
     }
   },
   { urls: ["http://*/*", "https://*/*"] },
@@ -143,11 +218,27 @@ async function checkBridgeHealth() {
   }
 }
 
-async function sendToDesktopApp(payload) {
+async function fallbackStreamsFor(tabId, excludeUrl) {
+  const streams = await getTabStreams(tabId);
+  // Manifests first: a lone MP4 on a movie page is often an ad or a preview.
+  const ordered = [
+    ...streams.filter((s) => isManifestLabel(s.label)),
+    ...streams.filter((s) => !isManifestLabel(s.label)),
+  ];
+  return ordered
+    .filter((s) => s.url !== excludeUrl)
+    .slice(0, MAX_FALLBACK_STREAMS)
+    .map((s) => ({ url: s.url, referer: s.referer || "" }));
+}
+
+async function sendToDesktopApp(payload, tabId) {
   const enriched = {
     ...payload,
     user_agent: payload?.user_agent || navigator.userAgent || "",
   };
+  if (tabId !== undefined && tabId !== null && tabId >= 0 && !enriched.fallback_streams) {
+    enriched.fallback_streams = await fallbackStreamsFor(tabId, enriched.url);
+  }
   try {
     const res = await fetch(`${BRIDGE_BASE}/download`, {
       method: "POST",
@@ -174,7 +265,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === "SEND_DOWNLOAD") {
-    sendToDesktopApp(message.payload).then(sendResponse);
+    const tabId = message.tabId ?? sender.tab?.id;
+    sendToDesktopApp(message.payload, tabId).then(sendResponse);
     return true;
   }
 

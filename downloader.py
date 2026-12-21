@@ -1,18 +1,39 @@
 from __future__ import annotations
 
+import copy
+import html as html_lib
+import importlib.util
 import os
 import re
 import shutil
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import lru_cache
+from html.parser import HTMLParser
 from typing import Callable, Optional
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import yt_dlp
-from yt_dlp.utils import download_range_func
+from yt_dlp.networking import Request
+from yt_dlp.networking.exceptions import HTTPError
+from yt_dlp.utils import DownloadError, download_range_func, sanitize_filename
 
 APP_VERSION = "1.2.0"
 SPONSORBLOCK_CATEGORIES = ("sponsor", "intro", "outro", "selfpromo")
+# HLS/DASH fragments fetched at once. yt-dlp's default of 1 leaves most of the
+# bandwidth idle because every small segment waits for its own round trip.
+DEFAULT_CONCURRENT_FRAGMENTS = 8
+MIN_CONCURRENT_FRAGMENTS = 1
+MAX_CONCURRENT_FRAGMENTS = 16
+
+
+def clamp_concurrent_fragments(value: object) -> int:
+    """Coerce a user/settings value into the supported 1-16 range."""
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        return DEFAULT_CONCURRENT_FRAGMENTS
+    return max(MIN_CONCURRENT_FRAGMENTS, min(MAX_CONCURRENT_FRAGMENTS, number))
 
 
 class DownloadCancelled(Exception):
@@ -37,6 +58,15 @@ class DownloadOptions:
     clip_start: str = ""  # Optional "MM:SS" or "HH:MM:SS" or seconds
     clip_end: str = ""  # Optional "MM:SS" or "HH:MM:SS" or seconds
     sponsorblock: bool = False  # Remove sponsor/intro/outro/selfpromo segments
+    concurrent_fragments: int = DEFAULT_CONCURRENT_FRAGMENTS  # Parallel HLS/DASH parts (1-16)
+    origin: str = ""  # Origin header some stream hosts require (scheme://host)
+    # (stream_url, referer) pairs captured by the browser extension, tried when
+    # the page URL itself cannot be extracted. The referer is the document that
+    # loaded the stream, often a player iframe rather than the page itself.
+    fallback_streams: list[tuple[str, str]] = field(default_factory=list)
+    # Browser tab title, used to name files saved from raw stream URLs when the
+    # page itself cannot be read (e.g. behind an anti-bot wall).
+    page_title: str = ""
 
 
 @dataclass
@@ -117,7 +147,29 @@ def detect_platform(url: str) -> str:
         return "TikTok"
     if _host_matches(host, "instagram.com") or _host_matches(host, "instagr.am"):
         return "Instagram"
-    return "Diğer"
+    return _extractor_name_for(url.strip()) or "Diğer"
+
+
+@lru_cache(maxsize=256)
+def _extractor_name_for(url: str) -> str:
+    """Return the name of the dedicated yt-dlp extractor for ``url``, if any.
+
+    The generic extractor matches every URL, so it is skipped: an empty result
+    means the page will go through generic extraction and page scanning.
+    """
+    try:
+        from yt_dlp.extractor import gen_extractor_classes
+
+        for ie in gen_extractor_classes():
+            key = ie.ie_key()
+            if key == "Generic":
+                continue
+            if ie.suitable(url):
+                name = str(getattr(ie, "IE_NAME", "") or key)
+                return name.split(":")[0]
+    except Exception:
+        return ""
+    return ""
 
 
 def _strip_ansi(text: str) -> str:
@@ -219,15 +271,28 @@ class _QuietLogger:
             self._on_log(f"Hata: {_strip_ansi(msg)}")
 
 
+def _normalize_origin(value: str) -> str:
+    """Reduce a URL or origin to ``scheme://host[:port]``; empty if invalid."""
+    text = (value or "").strip()
+    if not is_valid_http_url(text):
+        return ""
+    parsed = urlparse(text)
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
 def _apply_network_options(
     ydl_opts: dict,
     referer: str = "",
     user_agent: str = "",
     cookies_from_browser: str = "",
+    origin: str = "",
 ) -> None:
     headers: dict[str, str] = {}
     if referer and is_valid_http_url(referer):
         headers["Referer"] = referer.strip()
+    clean_origin = _normalize_origin(origin)
+    if clean_origin:
+        headers["Origin"] = clean_origin
     if user_agent:
         clean_ua = user_agent.replace("\r", "").replace("\n", "").strip()
         if clean_ua:
@@ -239,14 +304,301 @@ def _apply_network_options(
     if browser in ALLOWED_COOKIE_BROWSERS and browser:
         ydl_opts["cookiesfrombrowser"] = (browser,)
 
+STREAM_EXTENSIONS = ("m3u8", "mpd", "f4m", "mp4", "webm", "mkv", "m4v", "mov")
+_MANIFEST_EXTENSIONS = ("m3u8", "mpd", "f4m")
+_MAX_PAGE_BYTES = 5 * 1024 * 1024
+_MAX_CANDIDATES = 10
+# Third-party frames that never hold the page's main video.
+_IGNORED_FRAME_HOSTS = (
+    "doubleclick.net",
+    "googlesyndication.com",
+    "googletagmanager.com",
+    "google.com",
+    "facebook.com",
+    "twitter.com",
+    "x.com",
+    "disqus.com",
+    "recaptcha.net",
+    "hcaptcha.com",
+    "challenges.cloudflare.com",
+)
+_ABSOLUTE_MEDIA_RE = re.compile(
+    r"https?://[^\s\"'<>\\]+?\.(?:%s)(?:\?[^\s\"'<>\\]*)?(?=[\s\"'<>\\]|$)"
+    % "|".join(STREAM_EXTENSIONS),
+    re.IGNORECASE,
+)
+_RELATIVE_MEDIA_RE = re.compile(
+    r"""["']?(?:src|file|source|url|contentUrl|hls|dash|stream)["']?\s*[:=]\s*["']"""
+    r"""([^"'\s<>]+?\.(?:%s)(?:\?[^"'\s<>]*)?)["']""" % "|".join(STREAM_EXTENSIONS),
+    re.IGNORECASE,
+)
+_RECOVERABLE_ERROR_HINTS = (
+    "unsupported url",
+    "no video formats",
+    "unable to extract",
+    "unable to download webpage",
+    "http error 403",
+    "cloudflare",
+    "generic:impersonate",
+)
+
+
+def is_impersonation_available() -> bool:
+    """True when curl_cffi is installed, so yt-dlp can impersonate a browser."""
+    return importlib.util.find_spec("curl_cffi") is not None
+
+
+def _stream_ext(url: str) -> str:
+    path = urlparse(url).path.lower()
+    if path.endswith("/manifest") and (".ism" in path):
+        return "ism"
+    return path.rsplit(".", 1)[-1] if "." in path.rsplit("/", 1)[-1] else ""
+
+
+def _candidate_rank(url: str) -> int:
+    """Lower is better: adaptive manifests first, then files, then frames."""
+    ext = _stream_ext(url)
+    if ext in _MANIFEST_EXTENSIONS or ext == "ism":
+        return 0
+    if ext in STREAM_EXTENSIONS:
+        return 1
+    return 2
+
+
+class _PageMediaParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.title = ""
+        self.og_title = ""
+        self.media: list[str] = []
+        self.frames: list[str] = []
+        self._in_title = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:
+        a = {k.lower(): (v or "") for k, v in attrs}
+        if tag == "title":
+            self._in_title = True
+        elif tag == "meta":
+            prop = (a.get("property") or a.get("name") or a.get("itemprop") or "").lower()
+            content = a.get("content", "")
+            if prop in ("og:video", "og:video:url", "og:video:secure_url",
+                        "twitter:player:stream", "contenturl"):
+                self.media.append(content)
+            elif prop == "og:title":
+                self.og_title = content
+        elif tag in ("video", "source", "audio"):
+            for key in ("src", "data-src"):
+                if a.get(key):
+                    self.media.append(a[key])
+        elif tag in ("iframe", "embed"):
+            for key in ("src", "data-src", "data-lazy-src"):
+                if a.get(key):
+                    self.frames.append(a[key])
+                    break
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "title":
+            self._in_title = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title and len(self.title) < 300:
+            self.title += data
+
+
+@dataclass
+class PageScanResult:
+    title: str = ""
+    candidates: list[str] = field(default_factory=list)
+
+
+def find_media_candidates(page_html: str, base_url: str) -> PageScanResult:
+    """Find video stream URLs and player frames in a page's HTML.
+
+    Looks at <video>/<source> tags, og:video meta tags, iframes, and stream
+    URLs written into inline scripts (JSON-escaped or not). Results are ranked
+    HLS/DASH manifests first, then direct files, then player iframes.
+    """
+    text = page_html or ""
+    parser = _PageMediaParser()
+    try:
+        parser.feed(text)
+        parser.close()
+    except Exception:
+        pass
+
+    # Undo the escaping that JSON and JS string literals apply to URLs.
+    unescaped = (
+        text.replace("\\/", "/")
+        .replace("\\u002F", "/")
+        .replace("\\u002f", "/")
+        .replace("\\u0026", "&")
+    )
+    unescaped = html_lib.unescape(unescaped)
+
+    raw: list[str] = list(parser.media)
+    raw.extend(m.group(0) for m in _ABSOLUTE_MEDIA_RE.finditer(unescaped))
+    raw.extend(m.group(1) for m in _RELATIVE_MEDIA_RE.finditer(unescaped))
+
+    seen: set[str] = set()
+    media: list[str] = []
+    for item in raw:
+        absolute = urljoin(base_url, html_lib.unescape(item.strip()))
+        if is_valid_http_url(absolute) and absolute not in seen:
+            seen.add(absolute)
+            media.append(absolute)
+
+    frames: list[str] = []
+    for item in parser.frames:
+        absolute = urljoin(base_url, item.strip())
+        host = (urlparse(absolute).hostname or "").lower()
+        if not is_valid_http_url(absolute) or absolute in seen:
+            continue
+        if any(_host_matches(host, d) for d in _IGNORED_FRAME_HOSTS):
+            continue
+        seen.add(absolute)
+        frames.append(absolute)
+
+    ranked = sorted(media, key=_candidate_rank) + frames
+    title = (parser.og_title or parser.title or "").strip()
+    return PageScanResult(title=html_lib.unescape(title), candidates=ranked[:_MAX_CANDIDATES])
+
+
+def _fetch_page_html(url: str, ydl_opts: dict) -> str:
+    """Download a page through yt-dlp so cookies, headers and impersonation apply."""
+    opts = {
+        k: v
+        for k, v in ydl_opts.items()
+        if k in ("http_headers", "cookiesfrombrowser", "impersonate", "quiet", "logger")
+    }
+    opts["quiet"] = True
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        try:
+            with ydl.urlopen(Request(url)) as resp:
+                raw = resp.read(_MAX_PAGE_BYTES)
+        except HTTPError as exc:
+            # Anti-bot walls answer 403/503 to non-browser TLS fingerprints.
+            if exc.status not in (403, 503) or not is_impersonation_available():
+                raise
+            from yt_dlp.networking.impersonate import ImpersonateTarget
+
+            request = Request(url, extensions={"impersonate": ImpersonateTarget()})
+            with ydl.urlopen(request) as resp:
+                raw = resp.read(_MAX_PAGE_BYTES)
+    for encoding in ("utf-8", "latin-1"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return ""
+
+
+def _is_recoverable_error(message: str) -> bool:
+    lower = (message or "").lower()
+    return any(hint in lower for hint in _RECOVERABLE_ERROR_HINTS)
+
+
+def _needs_impersonation(message: str) -> bool:
+    lower = (message or "").lower()
+    return "cloudflare" in lower or "generic:impersonate" in lower
+
+
+def _with_impersonation(ydl_opts: dict) -> dict:
+    opts = dict(ydl_opts)
+    extractor_args = copy.deepcopy(opts.get("extractor_args") or {})
+    extractor_args.setdefault("generic", {})["impersonate"] = [""]
+    opts["extractor_args"] = extractor_args
+    return opts
+
+
+def _order_fallbacks(
+    captured: list[tuple[str, str]], scanned: list[str], page_url: str
+) -> list[tuple[str, str]]:
+    """Merge extension-captured and page-scanned URLs into one ranked list.
+
+    Returns (url, referer) pairs. Captured streams are what the player really
+    loaded, so they win ties; scanned URLs use the page itself as referer.
+    """
+    merged: list[tuple[int, int, str, str]] = []
+    seen = {page_url}
+    sources = (
+        (0, [(u, r if is_valid_http_url(r) else page_url) for u, r in captured]),
+        (1, [(u, page_url) for u in scanned]),
+    )
+    for source_rank, pairs in sources:
+        for url, referer in pairs:
+            if url in seen or not is_valid_http_url(url):
+                continue
+            seen.add(url)
+            rank = _candidate_rank(url)
+            if source_rank == 0:
+                # The extension only captures media responses, so an
+                # extension-less captured URL is a stream, not a player page.
+                rank = min(rank, 1)
+            merged.append((rank, source_rank, url, referer))
+    merged.sort(key=lambda item: (item[0], item[1]))
+    return [(url, referer) for _, _, url, referer in merged][:_MAX_CANDIDATES]
+
+
+def _title_outtmpl(output_dir: str, title: str) -> str:
+    safe = sanitize_filename(title, restricted=False).strip()[:120] or "video"
+    safe = safe.replace("%", "%%")
+    # Stream ids are often long tokens; a short prefix still avoids collisions.
+    return os.path.join(output_dir, f"{safe} [%(id).8s].%(ext)s")
+
+
+def title_from_url(url: str) -> str:
+    """Readable title from a page URL's last path segment, e.g.
+    ``/film/the-big-movie/`` -> ``the big movie``. Empty when the segment is
+    only an id or number."""
+    try:
+        segments = [s for s in urlparse(url).path.split("/") if s]
+    except Exception:
+        return ""
+    for segment in reversed(segments):
+        stem = re.sub(r"\.(html?|php|aspx?)$", "", segment, flags=re.IGNORECASE)
+        words = [w for w in re.split(r"[-_+.]+", stem) if w]
+        if len(stem) <= 150 and any(_is_real_word(w) for w in words):
+            return " ".join(words)
+    return ""
+
+
+def _is_real_word(word: str) -> bool:
+    """A word of mostly letters, not an id like ``8f3a9c2b`` or ``x7Kq2``."""
+    letters = sum(ch.isalpha() for ch in word)
+    if letters < 3 or letters / len(word) < 0.8:
+        return False
+    return not re.fullmatch(r"[0-9a-fA-F]{8,}", word)
+
+
+def _clean_page_title(value: str) -> str:
+    text = re.sub(r"[\x00-\x1f\x7f]+", " ", value or "")
+    return re.sub(r"\s+", " ", text).strip()[:200]
+
+
+def _extract_info(url: str, ydl_opts: dict) -> dict:
+    """extract_info that retries with browser impersonation on Cloudflare blocks."""
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            return ydl.extract_info(url, download=False) or {}
+    except DownloadError as exc:
+        if not (_needs_impersonation(str(exc)) and is_impersonation_available()):
+            raise
+    with yt_dlp.YoutubeDL(_with_impersonation(ydl_opts)) as ydl:
+        return ydl.extract_info(url, download=False) or {}
+
 
 def fetch_media_info(
     url: str,
     referer: str = "",
     user_agent: str = "",
     cookies_from_browser: str = "",
+    origin: str = "",
 ) -> MediaInfo:
-    """Fetch lightweight metadata for a video or playlist without downloading."""
+    """Fetch lightweight metadata for a video or playlist without downloading.
+
+    Falls back to browser impersonation for Cloudflare-protected pages and to
+    scanning the page HTML when no extractor supports the URL.
+    """
     clean_url = url.strip()
     if not is_valid_http_url(clean_url):
         raise ValueError("Geçerli bir http/https URL girin.")
@@ -263,10 +615,26 @@ def fetch_media_info(
         referer=referer,
         user_agent=user_agent,
         cookies_from_browser=cookies_from_browser,
+        origin=origin,
     )
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(clean_url, download=False) or {}
+    try:
+        info = _extract_info(clean_url, ydl_opts)
+    except DownloadError as exc:
+        if not _is_recoverable_error(str(exc)):
+            raise
+        try:
+            scan = find_media_candidates(_fetch_page_html(clean_url, ydl_opts), clean_url)
+        except Exception:
+            raise exc from None
+        if not scan.candidates:
+            raise
+        return MediaInfo(
+            title=scan.title or "Başlıksız",
+            uploader=urlparse(clean_url).hostname or "",
+            is_playlist=False,
+            entry_count=len(scan.candidates),
+        )
 
     entries = info.get("entries")
     is_playlist = info.get("_type") == "playlist" or entries is not None
@@ -330,13 +698,16 @@ def download_media(
     os.makedirs(options.output_dir, exist_ok=True)
 
     last_filepath = ""
+    download_started = False
 
     def progress_hook(data: dict) -> None:
-        nonlocal last_filepath
+        nonlocal last_filepath, download_started
         if cancel_event and cancel_event.is_set():
             raise DownloadCancelled("İndirme kullanıcı tarafından iptal edildi.")
 
         status = data.get("status", "")
+        if status in ("downloading", "finished"):
+            download_started = True
         filename = data.get("filename") or ""
         if filename:
             last_filepath = filename
@@ -409,6 +780,9 @@ def download_media(
         ),
         "outtmpl": os.path.join(options.output_dir, "%(title).120B [%(id)s].%(ext)s"),
         "windowsfilenames": True,
+        "concurrent_fragment_downloads": clamp_concurrent_fragments(
+            options.concurrent_fragments
+        ),
         "noplaylist": not options.allow_playlist,
         "ignoreerrors": options.allow_playlist,
         "progress_hooks": [progress_hook],
@@ -423,6 +797,7 @@ def download_media(
         referer=options.referer,
         user_agent=options.user_agent,
         cookies_from_browser=options.cookies_from_browser,
+        origin=options.origin,
     )
 
     if has_clip:
@@ -488,7 +863,84 @@ def download_media(
     if postprocessors:
         ydl_opts["postprocessors"] = postprocessors
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        ydl.download([url])
+    def run(opts: dict, target: str) -> None:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.download([target])
 
-    return last_filepath or options.output_dir
+    def log(msg: str) -> None:
+        if on_log:
+            on_log(msg)
+
+    try:
+        run(ydl_opts, url)
+        return last_filepath or options.output_dir
+    except DownloadError as exc:
+        first_error = exc
+    if download_started or (cancel_event and cancel_event.is_set()):
+        raise first_error
+
+    # 1) Cloudflare / anti-bot wall: retry the page as a real browser.
+    if _needs_impersonation(str(first_error)):
+        if is_impersonation_available():
+            log("Bot koruması algılandı; tarayıcı taklidiyle yeniden deneniyor...")
+            try:
+                run(_with_impersonation(ydl_opts), url)
+                return last_filepath or options.output_dir
+            except DownloadError as exc:
+                first_error = exc
+            if download_started:
+                raise first_error
+        else:
+            log("İpucu: bot korumalı siteler için 'pip install curl_cffi' kurun.")
+
+    if not _is_recoverable_error(str(first_error)) and not options.fallback_streams:
+        raise first_error
+
+    # 2) No extractor for this page: look for streams in the page and in what
+    #    the browser extension captured while the player was running.
+    log("Sayfa desteklenmiyor; sayfada video akışı aranıyor...")
+    scan = PageScanResult()
+    try:
+        scan = find_media_candidates(_fetch_page_html(url, ydl_opts), url)
+    except Exception as exc:
+        log(f"Uyarı: sayfa taranamadı: {_strip_ansi(str(exc))}")
+
+    candidates = _order_fallbacks(list(options.fallback_streams), scan.candidates, url)
+    if not candidates:
+        raise first_error
+    log(f"{len(candidates)} aday akış bulundu.")
+    frame_urls = {u for u in scan.candidates if _candidate_rank(u) == 2}
+    frame_urls -= {u for u, _ in options.fallback_streams}
+    file_title = (
+        _clean_page_title(scan.title)
+        or _clean_page_title(options.page_title)
+        or title_from_url(url)
+    )
+
+    for index, (candidate, cand_referer) in enumerate(candidates, start=1):
+        if cancel_event and cancel_event.is_set():
+            raise DownloadCancelled("İndirme kullanıcı tarafından iptal edildi.")
+        log(f"Aday {index}/{len(candidates)} deneniyor: {candidate}")
+        cand_opts = dict(ydl_opts)
+        cand_opts["noplaylist"] = True
+        cand_opts["ignoreerrors"] = False
+        _apply_network_options(
+            cand_opts,
+            referer=cand_referer,
+            user_agent=options.user_agent,
+            cookies_from_browser=options.cookies_from_browser,
+            # Players fetch streams with XHR, which sends the frame's origin.
+            origin=cand_referer,
+        )
+        if file_title and candidate not in frame_urls:
+            # Raw stream files are named "master", "index" or a random token.
+            cand_opts["outtmpl"] = _title_outtmpl(options.output_dir, file_title)
+        try:
+            run(cand_opts, candidate)
+            return last_filepath or options.output_dir
+        except DownloadError as exc:
+            if download_started:
+                raise
+            log(f"Aday başarısız: {_strip_ansi(str(exc))[:200]}")
+
+    raise first_error

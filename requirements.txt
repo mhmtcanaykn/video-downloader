@@ -2,3 +2,5 @@ yt-dlp>=2024.12.0
 customtkinter>=5.2.2
 pystray>=0.19.5
 Pillow>=10.0.0
+# Browser impersonation for Cloudflare / anti-bot protected sites
+curl_cffi>=0.10

@@ -5,6 +5,13 @@
   let preferredQuality = "En İyi";
   let buttonEl = null;
   let hostEl = null;
+  let tabHasStreams = false;
+  let targetEl = null;
+  let targetObserver = null;
+  let positionFrame = null;
+  const MIN_PLAYER_WIDTH = 260;
+  const MIN_PLAYER_HEIGHT = 160;
+  const EDGE_GAP = 10;
 
   function isSupportedVideoPage() {
     const host = location.hostname.toLowerCase();
@@ -27,15 +34,102 @@
     return false;
   }
 
-  function hasLargeVideoElement() {
-    const videos = document.querySelectorAll("video");
-    for (const v of videos) {
-      const rect = v.getBoundingClientRect();
-      if (rect.width >= 260 && rect.height >= 160) {
-        return true;
+  function isPlayerSized(el) {
+    const rect = el.getBoundingClientRect();
+    return rect.width >= MIN_PLAYER_WIDTH && rect.height >= MIN_PLAYER_HEIGHT;
+  }
+
+  // The largest player on the page: a <video>, or, once the extension has
+  // captured a stream in this tab, an iframe (movie sites usually embed the
+  // player in a cross-origin iframe, so the top page has no <video> of its own).
+  function findTargetPlayer() {
+    const candidates = [...document.querySelectorAll("video")];
+    if (tabHasStreams) {
+      candidates.push(...document.querySelectorAll("iframe"));
+    }
+    let best = null;
+    let bestArea = 0;
+    for (const el of candidates) {
+      if (!isPlayerSized(el)) continue;
+      const rect = el.getBoundingClientRect();
+      const area = rect.width * rect.height;
+      if (area > bestArea) {
+        best = el;
+        bestArea = area;
       }
     }
-    return false;
+    return best;
+  }
+
+  function setTarget(el) {
+    if (el === targetEl) return;
+    if (targetObserver) targetObserver.disconnect();
+    targetEl = el;
+    if (el && typeof ResizeObserver === "function") {
+      targetObserver = targetObserver || new ResizeObserver(schedulePosition);
+      targetObserver.observe(el);
+    }
+  }
+
+  // Pin the button to the player's top-right corner, like IDM. Without a
+  // player (e.g. YouTube before the video loads) it falls back to the corner
+  // of the window.
+  function positionButton() {
+    positionFrame = null;
+    if (!hostEl) return;
+
+    if (!targetEl || !targetEl.isConnected || !isPlayerSized(targetEl)) {
+      setTarget(findTargetPlayer());
+    }
+
+    if (document.fullscreenElement) {
+      // The fullscreen player covers everything; the button cannot sit above it.
+      hostEl.style.display = "none";
+      return;
+    }
+
+    if (!targetEl) {
+      hostEl.style.display = "";
+      hostEl.style.top = "auto";
+      hostEl.style.left = "auto";
+      hostEl.style.right = "18px";
+      hostEl.style.bottom = "18px";
+      return;
+    }
+
+    const rect = targetEl.getBoundingClientRect();
+    const offscreen =
+      rect.bottom < 40 || rect.top > window.innerHeight - 40 ||
+      rect.right < 40 || rect.left > window.innerWidth - 40;
+    if (offscreen) {
+      hostEl.style.display = "none";
+      return;
+    }
+
+    hostEl.style.display = "";
+    const width = hostEl.offsetWidth || 90;
+    const top = Math.max(EDGE_GAP, rect.top + EDGE_GAP);
+    const left = Math.min(
+      rect.right - width - EDGE_GAP,
+      window.innerWidth - width - EDGE_GAP
+    );
+    hostEl.style.right = "auto";
+    hostEl.style.bottom = "auto";
+    hostEl.style.top = `${Math.round(top)}px`;
+    hostEl.style.left = `${Math.round(Math.max(EDGE_GAP, left))}px`;
+  }
+
+  function schedulePosition() {
+    if (positionFrame !== null) return;
+    positionFrame = requestAnimationFrame(positionButton);
+  }
+
+  function refreshTabStreams() {
+    chrome.runtime.sendMessage({ type: "GET_TAB_STREAMS" }, (res) => {
+      if (chrome.runtime.lastError) return;
+      tabHasStreams = Boolean(res?.streams?.length);
+      ensureFloatingButton();
+    });
   }
 
   function ensureFloatingButton() {
@@ -44,19 +138,21 @@
       return;
     }
 
-    const shouldShow = isSupportedVideoPage() || hasLargeVideoElement();
+    setTarget(findTargetPlayer());
+    const shouldShow = isSupportedVideoPage() || targetEl !== null;
     if (!shouldShow) {
       removeFloatingButton();
       return;
     }
 
-    if (document.getElementById(HOST_ID)) return;
+    if (document.getElementById(HOST_ID)) {
+      schedulePosition();
+      return;
+    }
 
     hostEl = document.createElement("div");
     hostEl.id = HOST_ID;
     hostEl.style.position = "fixed";
-    hostEl.style.right = "18px";
-    hostEl.style.bottom = "18px";
     hostEl.style.zIndex = "2147483647";
 
     const shadow = hostEl.attachShadow({ mode: "open" });
@@ -95,6 +191,7 @@
     buttonEl = shadow.querySelector("button");
     buttonEl.addEventListener("click", handleDownloadClick);
     document.documentElement.appendChild(hostEl);
+    positionButton();
   }
 
   function removeFloatingButton() {
@@ -102,6 +199,7 @@
     if (existing) existing.remove();
     hostEl = null;
     buttonEl = null;
+    setTarget(null);
   }
 
   function handleDownloadClick() {
@@ -118,6 +216,7 @@
           quality: preferredQuality,
           auto_start: true,
           referer: location.href,
+          page_title: document.title || "",
         },
       },
       (response) => {
@@ -158,6 +257,13 @@
       ensureFloatingButton();
     }
   );
+
+  chrome.runtime.onMessage.addListener((message) => {
+    if (message?.type === "STREAMS_UPDATED") {
+      refreshTabStreams();
+    }
+  });
+  refreshTabStreams();
 
   chrome.storage.onChanged.addListener((changes) => {
     if (changes.showFloatingButton) {
@@ -208,6 +314,11 @@
   if (document.documentElement) {
     observer.observe(document.documentElement, { childList: true, subtree: true });
   }
+
+  // Follow the player while the page scrolls or its layout changes.
+  window.addEventListener("scroll", schedulePosition, { capture: true, passive: true });
+  window.addEventListener("resize", schedulePosition, { passive: true });
+  document.addEventListener("fullscreenchange", schedulePosition);
 
   window.addEventListener("popstate", () => scheduleCheck(200));
   window.addEventListener("hashchange", () => scheduleCheck(200));

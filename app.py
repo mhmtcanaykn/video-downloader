@@ -30,10 +30,14 @@ from bridge import ALLOWED_MEDIA_TYPES, ALLOWED_QUALITIES, DEFAULT_PORT, LocalBr
 from downloader import (
     ALLOWED_AUDIO_BITRATES,
     ALLOWED_COOKIE_BROWSERS,
+    DEFAULT_CONCURRENT_FRAGMENTS,
+    MAX_CONCURRENT_FRAGMENTS,
+    MIN_CONCURRENT_FRAGMENTS,
     DownloadCancelled,
     DownloadOptions,
     MediaInfo,
     ProgressInfo,
+    clamp_concurrent_fragments,
     detect_platform,
     download_media,
     fetch_media_info,
@@ -122,6 +126,7 @@ def load_settings(default_output_dir: str) -> dict:
         "sponsorblock": False,
         "edit_compatible": False,
         "audio_bitrate": "192",
+        "concurrent_fragments": DEFAULT_CONCURRENT_FRAGMENTS,
         "minimize_to_tray": False,
         "language": "tr",
         "theme": "dark",
@@ -152,6 +157,9 @@ def load_settings(default_output_dir: str) -> dict:
     audio_bitrate = str(raw.get("audio_bitrate") or "192").strip()
     if audio_bitrate not in ALLOWED_AUDIO_BITRATES:
         audio_bitrate = "192"
+    concurrent_fragments = clamp_concurrent_fragments(
+        raw.get("concurrent_fragments", DEFAULT_CONCURRENT_FRAGMENTS)
+    )
     minimize_to_tray = bool(raw.get("minimize_to_tray", False))
     language = str(raw.get("language") or "tr").lower().strip()
     if language not in SUPPORTED_LANGUAGES:
@@ -170,6 +178,7 @@ def load_settings(default_output_dir: str) -> dict:
         "sponsorblock": sponsorblock,
         "edit_compatible": edit_compatible,
         "audio_bitrate": audio_bitrate,
+        "concurrent_fragments": concurrent_fragments,
         "minimize_to_tray": minimize_to_tray,
         "language": language,
         "theme": theme,
@@ -310,6 +319,7 @@ class VideoDownloaderApp(ctk.CTk):
         self.quality_menu.set(self._quality_display(cur_quality))
 
         self.bitrate_label.configure(text=self._t("bitrate_label"))
+        self.fragments_label.configure(text=self._t("fragments_label"))
         self.clip_label.configure(text=self._t("clip_label"))
         self.clip_hint_label.configure(text=self._t("clip_hint"))
         self.edit_compat_check.configure(text=self._t("edit_compat"))
@@ -592,7 +602,23 @@ class VideoDownloaderApp(ctk.CTk):
             command=lambda _val: self._save_current_settings(),
         )
         self.bitrate_menu.set(f"{self.settings['audio_bitrate']}k")
-        self.bitrate_menu.pack(side="left")
+        self.bitrate_menu.pack(side="left", padx=(0, 8))
+
+        self.fragments_label = ctk.CTkLabel(
+            quality_box, text=self._t("fragments_label"), font=ctk.CTkFont(weight="bold")
+        )
+        self.fragments_label.pack(side="left", padx=(0, 6))
+        self.fragments_menu = ctk.CTkOptionMenu(
+            quality_box,
+            values=[
+                str(n)
+                for n in range(MIN_CONCURRENT_FRAGMENTS, MAX_CONCURRENT_FRAGMENTS + 1)
+            ],
+            width=64,
+            command=lambda _val: self._save_current_settings(),
+        )
+        self.fragments_menu.set(str(self.settings["concurrent_fragments"]))
+        self.fragments_menu.pack(side="left")
 
         # Clip range & edit compatibility row (no textvariable so faint placeholder_text renders!)
         self.clip_label = ctk.CTkLabel(
@@ -961,6 +987,9 @@ class VideoDownloaderApp(ctk.CTk):
         raw = self.bitrate_menu.get().replace("k", "").strip()
         return raw if raw in ALLOWED_AUDIO_BITRATES else "192"
 
+    def _get_concurrent_fragments(self) -> int:
+        return clamp_concurrent_fragments(self.fragments_menu.get())
+
     def _sync_format_controls(self, format_label: str) -> None:
         rev = {v: k for k, v in self._format_labels().items()}
         media_type = rev.get(format_label, "mp4")
@@ -982,6 +1011,7 @@ class VideoDownloaderApp(ctk.CTk):
             "sponsorblock": bool(self.sponsorblock_var.get()),
             "edit_compatible": bool(self.edit_compat_var.get()),
             "audio_bitrate": self._get_audio_bitrate(),
+            "concurrent_fragments": self._get_concurrent_fragments(),
             "minimize_to_tray": bool(self.minimize_to_tray_var.get()),
             "language": self.lang,
             "theme": self.theme,
@@ -996,6 +1026,9 @@ class VideoDownloaderApp(ctk.CTk):
         auto_start: bool,
         referer: str = "",
         user_agent: str = "",
+        origin: str = "",
+        fallback_streams: list[tuple[str, str]] | None = None,
+        page_title: str = "",
     ) -> None:
         self._safe_after(
             self._handle_bridge_request,
@@ -1005,6 +1038,9 @@ class VideoDownloaderApp(ctk.CTk):
             auto_start,
             referer,
             user_agent,
+            origin,
+            list(fallback_streams or []),
+            page_title,
         )
 
     def _handle_bridge_request(
@@ -1015,6 +1051,9 @@ class VideoDownloaderApp(ctk.CTk):
         auto_start: bool,
         referer: str = "",
         user_agent: str = "",
+        origin: str = "",
+        fallback_streams: list[tuple[str, str]] | None = None,
+        page_title: str = "",
     ) -> None:
         output_dir = self.dir_var.get().strip() or self.default_output_dir
         options = DownloadOptions(
@@ -1025,11 +1064,15 @@ class VideoDownloaderApp(ctk.CTk):
             allow_playlist=False,
             referer=referer,
             user_agent=user_agent,
+            origin=origin,
+            fallback_streams=list(fallback_streams or []),
+            page_title=page_title,
             cookies_from_browser=self._get_cookie_browser(),
             subtitles=bool(self.subtitles_var.get()),
             edit_compatible=bool(self.edit_compat_var.get()),
             audio_bitrate=self._get_audio_bitrate(),
             sponsorblock=bool(self.sponsorblock_var.get()),
+            concurrent_fragments=self._get_concurrent_fragments(),
         )
 
         if self.is_downloading:
@@ -1536,6 +1579,7 @@ class VideoDownloaderApp(ctk.CTk):
         edit_compatible = bool(self.edit_compat_var.get())
         audio_bitrate = self._get_audio_bitrate()
         sponsorblock = bool(self.sponsorblock_var.get())
+        concurrent_fragments = self._get_concurrent_fragments()
 
         for url in urls:
             self.download_queue.append(
@@ -1550,6 +1594,7 @@ class VideoDownloaderApp(ctk.CTk):
                     edit_compatible=edit_compatible,
                     audio_bitrate=audio_bitrate,
                     sponsorblock=sponsorblock,
+                    concurrent_fragments=concurrent_fragments,
                 )
             )
 
@@ -1667,6 +1712,7 @@ class VideoDownloaderApp(ctk.CTk):
             clip_start=clip_start,
             clip_end=clip_end,
             sponsorblock=bool(self.sponsorblock_var.get()),
+            concurrent_fragments=self._get_concurrent_fragments(),
         )
 
         if self.is_downloading:

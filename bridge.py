@@ -11,6 +11,8 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 47892
 ALLOWED_MEDIA_TYPES = {"mp4", "mp3", "wav"}
 ALLOWED_QUALITIES = {"En İyi", "2160p", "1440p", "1080p", "720p", "480p", "360p"}
+MAX_FALLBACK_STREAMS = 12
+MAX_STREAM_URL_LENGTH = 4096
 ALLOWED_ORIGIN_PREFIXES = (
     "chrome-extension://",
     "moz-extension://",
@@ -29,12 +31,32 @@ def _is_valid_http_url(url: str) -> bool:
     return is_valid_http_url(url)
 
 
+def _parse_fallback_streams(raw: object) -> list[tuple[str, str]]:
+    """Validate the extension's captured streams: [{"url": ..., "referer": ...}]."""
+    if not isinstance(raw, list):
+        return []
+    streams: list[tuple[str, str]] = []
+    for item in raw[:MAX_FALLBACK_STREAMS]:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url", "")).strip()
+        if len(url) > MAX_STREAM_URL_LENGTH or not _is_valid_http_url(url):
+            continue
+        referer = str(item.get("referer", "")).strip()
+        if len(referer) > MAX_STREAM_URL_LENGTH or not _is_valid_http_url(referer):
+            referer = ""
+        streams.append((url, referer))
+    return streams
+
+
 class LocalBridgeServer:
     """Lightweight localhost-only HTTP bridge for the browser extension."""
 
     def __init__(
         self,
-        on_download_request: Callable[[str, str, str, bool, str, str], None],
+        on_download_request: Callable[
+            [str, str, str, bool, str, str, str, list[tuple[str, str]], str], None
+        ],
         host: str = DEFAULT_HOST,
         port: int = DEFAULT_PORT,
     ) -> None:
@@ -168,8 +190,30 @@ class LocalBridgeServer:
                     raw_ua.replace("\r", "").replace("\n", "").strip()[:512]
                 )
 
+                raw_stream_origin = str(data.get("origin", "")).strip()
+                stream_origin = (
+                    raw_stream_origin if _is_valid_http_url(raw_stream_origin) else ""
+                )
+
+                fallback_streams = _parse_fallback_streams(data.get("fallback_streams"))
+
+                raw_title = str(data.get("page_title", ""))
+                page_title = " ".join(
+                    "".join(ch if ch.isprintable() else " " for ch in raw_title).split()
+                )[:200]
+
                 try:
-                    callback(url, media_type, quality, auto_start, referer, user_agent)
+                    callback(
+                        url,
+                        media_type,
+                        quality,
+                        auto_start,
+                        referer,
+                        user_agent,
+                        stream_origin,
+                        fallback_streams,
+                        page_title,
+                    )
                 except Exception as exc:
                     self._send_json(500, {"error": str(exc)}, origin=origin or None)
                     return

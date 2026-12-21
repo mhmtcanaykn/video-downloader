@@ -66,6 +66,8 @@ const I18N = {
 let currentLang = "tr";
 let isDesktopOnline = null;
 let activeTabUrl = "";
+let activeTabId = null;
+let activeTabTitle = "";
 let capturedStreams = [];
 
 function t(key) {
@@ -126,17 +128,21 @@ function setFeedback(text, kind = "") {
   feedbackEl.className = `feedback ${kind}`.trim();
 }
 
-function sendDownload(url, referer = activeTabUrl) {
+function sendDownload(url, referer = activeTabUrl, origin = "", withStreams = false) {
   setFeedback(t("sending"));
   chrome.runtime.sendMessage(
     {
       type: "SEND_DOWNLOAD",
+      // A page download carries the tab's captured streams as fallbacks.
+      tabId: withStreams ? activeTabId : null,
       payload: {
         url,
         media_type: formatSelect.value,
         quality: qualitySelect.value,
         auto_start: true,
         referer: referer && referer.startsWith("http") ? referer : "",
+        origin: origin && origin.startsWith("http") ? origin : "",
+        page_title: activeTabTitle,
       },
     },
     (res) => {
@@ -183,7 +189,7 @@ function renderStreams() {
     btn.className = "mini-btn";
     btn.textContent = t("streamDownload");
     btn.addEventListener("click", () =>
-      sendDownload(item.url, item.referer || activeTabUrl)
+      sendDownload(item.url, item.referer || activeTabUrl, item.origin || "")
     );
 
     row.appendChild(meta);
@@ -212,7 +218,7 @@ downloadPageBtn.addEventListener("click", () => {
     setFeedback(t("invalidTabUrl"), "error");
     return;
   }
-  sendDownload(activeTabUrl);
+  sendDownload(activeTabUrl, activeTabUrl, "", true);
 });
 
 floatingToggle.addEventListener("change", () => {
@@ -254,6 +260,8 @@ async function init() {
   if (!tab) return;
 
   activeTabUrl = tab.url || "";
+  activeTabId = tab.id ?? null;
+  activeTabTitle = tab.title || "";
   pageUrlEl.textContent = activeTabUrl || t("noUrl");
   platformTag.textContent = detectPlatform(activeTabUrl);
 

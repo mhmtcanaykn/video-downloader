@@ -249,6 +249,182 @@ class TestDownloaderHelpers(unittest.TestCase):
         self.assertEqual(info.max_height, 1080)
 
 
+class TestAnySiteSupport(unittest.TestCase):
+    PAGE = """
+    <html><head>
+      <title>Page Title</title>
+      <meta property="og:title" content="Film &amp; Dizi">
+      <meta property="og:video" content="/media/trailer.mp4">
+    </head><body>
+      <iframe src="https://www.googletagmanager.com/ns.html"></iframe>
+      <iframe src="//player.example.net/embed/42"></iframe>
+      <video><source src="clip.webm" type="video/webm"></video>
+      <script>
+        var cfg = {"file":"https:\\/\\/cdn.example.net\\/hls\\/master.m3u8?token=a\\u0026b=1"};
+        jwplayer().setup({ sources: [{ file: "/dash/stream.mpd" }] });
+      </script>
+    </body></html>
+    """
+
+    def test_find_media_candidates_ranks_manifests_first(self) -> None:
+        scan = downloader.find_media_candidates(self.PAGE, "https://site.example/watch/1")
+        self.assertEqual(scan.title, "Film & Dizi")
+        self.assertEqual(
+            scan.candidates,
+            [
+                "https://cdn.example.net/hls/master.m3u8?token=a&b=1",
+                "https://site.example/dash/stream.mpd",
+                "https://site.example/media/trailer.mp4",
+                "https://site.example/watch/clip.webm",
+                "https://player.example.net/embed/42",
+            ],
+        )
+
+    def test_find_media_candidates_empty_page(self) -> None:
+        scan = downloader.find_media_candidates("<html><p>hi</p></html>", "https://a.example/")
+        self.assertEqual(scan.candidates, [])
+
+    def test_order_fallbacks_prefers_captured_manifests(self) -> None:
+        ordered = downloader._order_fallbacks(
+            [
+                ("https://ads.example/ad.mp4", "https://site.example/p"),
+                ("https://cdn.example/v/index.m3u8", "https://player.example/e/1"),
+            ],
+            ["https://cdn.example/other.m3u8", "https://site.example/p"],
+            "https://site.example/p",
+        )
+        self.assertEqual(
+            ordered,
+            [
+                ("https://cdn.example/v/index.m3u8", "https://player.example/e/1"),
+                ("https://cdn.example/other.m3u8", "https://site.example/p"),
+                ("https://ads.example/ad.mp4", "https://site.example/p"),
+            ],
+        )
+
+    def test_apply_network_options_origin(self) -> None:
+        opts: dict = {}
+        downloader._apply_network_options(opts, origin="https://player.example/e/1?x=1")
+        self.assertEqual(opts["http_headers"]["Origin"], "https://player.example")
+        opts = {}
+        downloader._apply_network_options(opts, origin="javascript:alert(1)")
+        self.assertNotIn("http_headers", opts)
+
+    def test_detect_platform_uses_extractor_name(self) -> None:
+        self.assertEqual(downloader.detect_platform("https://vimeo.com/123456"), "vimeo")
+
+    def test_title_outtmpl_escapes_percent(self) -> None:
+        tmpl = downloader._title_outtmpl("out", "100% Film: Bölüm 1")
+        self.assertIn("100%% Film", tmpl)
+        self.assertTrue(tmpl.endswith("[%(id).8s].%(ext)s"))
+
+    def _fake_ydl(self, fail_urls: set[str], downloaded: list[tuple[str, dict]]):
+        class FakeYDL:
+            def __init__(self, opts: dict) -> None:
+                self.opts = opts
+
+            def __enter__(self) -> "FakeYDL":
+                return self
+
+            def __exit__(self, *_args: object) -> None:
+                pass
+
+            def download(self, urls: list[str]) -> None:
+                url = urls[0]
+                if url in fail_urls:
+                    raise downloader.DownloadError(f"ERROR: Unsupported URL: {url}")
+                downloaded.append((url, self.opts))
+
+        return FakeYDL
+
+    def test_download_falls_back_to_page_streams(self) -> None:
+        page = "https://movies.example/film/9"
+        downloaded: list[tuple[str, dict]] = []
+        fake = self._fake_ydl({page}, downloaded)
+        options = downloader.DownloadOptions(
+            url=page,
+            output_dir=os.path.join(os.path.dirname(__file__), "_tmp_out"),
+            fallback_streams=[("https://cdn.example/a/master.m3u8", "https://player.example/e/9")],
+        )
+        with patch.object(downloader.yt_dlp, "YoutubeDL", fake), patch.object(
+            downloader, "_fetch_page_html", return_value="<title>Film 9</title>"
+        ), patch.object(downloader, "is_ffmpeg_available", return_value=True):
+            downloader.download_media(options)
+        os.rmdir(options.output_dir)
+
+        self.assertEqual(len(downloaded), 1)
+        url, opts = downloaded[0]
+        self.assertEqual(url, "https://cdn.example/a/master.m3u8")
+        self.assertEqual(opts["http_headers"]["Referer"], "https://player.example/e/9")
+        self.assertEqual(opts["http_headers"]["Origin"], "https://player.example")
+        self.assertIn("Film 9 [", opts["outtmpl"])
+
+    def test_title_from_url(self) -> None:
+        t = downloader.title_from_url
+        self.assertEqual(t("https://site.example/film/the-big-movie/"), "the big movie")
+        self.assertEqual(t("https://x.example/videos/my_trip.html"), "my trip")
+        self.assertEqual(t("https://x.example/watch/8f3a9c2b1d"), "watch")
+        self.assertEqual(t("https://x.example/v/12345"), "")
+        self.assertEqual(t("https://x.example/"), "")
+
+    def test_fallback_file_named_from_tab_title(self) -> None:
+        page = "https://movies.example/watch/8f3a9c2b1d"
+        downloaded: list[tuple[str, dict]] = []
+        fake = self._fake_ydl({page}, downloaded)
+        out = os.path.join(os.path.dirname(__file__), "_tmp_out")
+        options = downloader.DownloadOptions(
+            url=page,
+            output_dir=out,
+            page_title="Konferans Kaydı\n2026",
+            fallback_streams=[("https://cdn.example/HTkuozI0YxE1oz/x", "")],
+        )
+        with patch.object(downloader.yt_dlp, "YoutubeDL", fake), patch.object(
+            downloader, "_fetch_page_html", side_effect=RuntimeError("403")
+        ), patch.object(downloader, "is_ffmpeg_available", return_value=True):
+            downloader.download_media(options)
+        os.rmdir(out)
+        outtmpl = downloaded[0][1]["outtmpl"]
+        self.assertIn("Konferans Kaydı 2026 [%(id).8s]", outtmpl)
+
+    def test_clamp_concurrent_fragments(self) -> None:
+        clamp = downloader.clamp_concurrent_fragments
+        self.assertEqual(clamp(4), 4)
+        self.assertEqual(clamp("12"), 12)
+        self.assertEqual(clamp(0), 1)
+        self.assertEqual(clamp(99), 16)
+        self.assertEqual(clamp("abc"), downloader.DEFAULT_CONCURRENT_FRAGMENTS)
+        self.assertEqual(clamp(None), downloader.DEFAULT_CONCURRENT_FRAGMENTS)
+
+    def test_download_passes_concurrent_fragments(self) -> None:
+        downloaded: list[tuple[str, dict]] = []
+        fake = self._fake_ydl(set(), downloaded)
+        out = os.path.join(os.path.dirname(__file__), "_tmp_out")
+        for requested, expected in ((12, 12), (40, 16)):
+            options = downloader.DownloadOptions(
+                url="https://cdn.example/v.m3u8", output_dir=out,
+                concurrent_fragments=requested,
+            )
+            with patch.object(downloader.yt_dlp, "YoutubeDL", fake), patch.object(
+                downloader, "is_ffmpeg_available", return_value=True
+            ):
+                downloader.download_media(options)
+            self.assertEqual(downloaded[-1][1]["concurrent_fragment_downloads"], expected)
+        os.rmdir(out)
+
+    def test_download_reraises_when_nothing_found(self) -> None:
+        page = "https://movies.example/film/10"
+        fake = self._fake_ydl({page}, [])
+        options = downloader.DownloadOptions(
+            url=page, output_dir=os.path.join(os.path.dirname(__file__), "_tmp_out")
+        )
+        with patch.object(downloader.yt_dlp, "YoutubeDL", fake), patch.object(
+            downloader, "_fetch_page_html", return_value="<p>nothing</p>"
+        ), patch.object(downloader, "is_ffmpeg_available", return_value=True):
+            with self.assertRaises(downloader.DownloadError):
+                downloader.download_media(options)
+        os.rmdir(options.output_dir)
+
+
 class TestAppHelpers(unittest.TestCase):
     def test_format_duration(self) -> None:
         self.assertEqual(app._format_duration(0), "")
@@ -277,6 +453,22 @@ class TestAppHelpers(unittest.TestCase):
         self.assertEqual(cfg["theme"], "dark")
         self.assertFalse(cfg["sponsorblock"])
         self.assertEqual(cfg["language"], "tr")
+        self.assertEqual(cfg["concurrent_fragments"], 8)
+
+    def test_settings_clamps_concurrent_fragments(self) -> None:
+        import tempfile
+
+        for stored, expected in ((4, 4), (64, 16), ("x", 8)):
+            with tempfile.NamedTemporaryFile(
+                "w", suffix=".json", delete=False, encoding="utf-8"
+            ) as f:
+                json.dump({"concurrent_fragments": stored}, f)
+            try:
+                with patch.object(app, "_get_settings_path", return_value=f.name):
+                    cfg = app.load_settings("C:/Downloads")
+            finally:
+                os.remove(f.name)
+            self.assertEqual(cfg["concurrent_fragments"], expected)
 
 
 class TestLocalBridgeServer(unittest.TestCase):
@@ -354,6 +546,40 @@ class TestLocalBridgeServer(unittest.TestCase):
         self.assertEqual(len(self.received), 1)
         self.assertEqual(self.received[0][4], "https://youtube.com/watch?v=abc")
         self.assertEqual(self.received[0][5], "Chrome/120")
+
+    def test_accepts_origin_and_fallback_streams(self) -> None:
+        payload = json.dumps(
+            {
+                "url": "https://movies.example/film/1",
+                "origin": "https://player.example",
+                "page_title": "Sample\r\n  Title\t",
+                "fallback_streams": [
+                    {"url": "https://cdn.example/m.m3u8", "referer": "https://player.example/e/1"},
+                    {"url": "file:///C:/secret.txt", "referer": ""},
+                    {"url": "https://cdn.example/b.mp4", "referer": "javascript:x"},
+                    "not-a-dict",
+                ],
+            }
+        ).encode("utf-8")
+        status, _, _ = self._request(
+            "/download",
+            method="POST",
+            headers={
+                "Origin": "chrome-extension://abcdefghijklmnop",
+                "Content-Type": "application/json",
+            },
+            body=payload,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(self.received[0][6], "https://player.example")
+        self.assertEqual(self.received[0][8], "Sample Title")
+        self.assertEqual(
+            self.received[0][7],
+            [
+                ("https://cdn.example/m.m3u8", "https://player.example/e/1"),
+                ("https://cdn.example/b.mp4", ""),
+            ],
+        )
 
     def test_rejects_invalid_url_payload(self) -> None:
         payload = json.dumps({"url": "file:///C:/secret.txt"}).encode("utf-8")

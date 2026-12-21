@@ -16,12 +16,15 @@ A desktop video/audio downloader powered by `yt-dlp` and `CustomTkinter`, paired
 
 ### Features
 - **Multi-platform support:** YouTube, YouTube Shorts, TikTok, Instagram, and 1000+ `yt-dlp` supported sites.
+- **Fast HLS/DASH downloads:** `Parallel parts` setting (1-16, default 8) fetches stream segments concurrently.
 - **Format & quality options:** MP4 (`Best`, `2160p (4K)`, `1440p`, `1080p`, `720p`, `480p`, `360p`), MP3 (`128k` / `192k` / `320k` with cover art & metadata), and lossless **WAV** for video editors.
 - **Video editing workflow:** Time-range clipping (`Start` / `End` timestamps) and **Edit Compatible (H.264/AAC)** mode for Premiere Pro, DaVinci Resolve, and CapCut.
 - **Subtitles & metadata preview:** Optional TR/EN subtitle download and non-blocking pre-download preview (title, uploader, duration, max resolution, or playlist item count).
+- **Any website:** Pages without a dedicated `yt-dlp` extractor are scanned for HLS/DASH/MP4 streams and player iframes; streams the extension captured are tried too, and Cloudflare-protected pages are retried with browser impersonation (`curl_cffi`). DRM-protected services (Netflix, Disney+, etc.) are not supported.
+- **Custom site support:** Drop a `yt-dlp` extractor plugin into `yt_dlp_plugins/extractor/` (see `_example_site.py`); for the `.exe`, use `yt-dlp-plugins/<name>/yt_dlp_plugins/extractor/` next to it.
 - **Browser cookies:** Optional cookie import from Chrome, Edge, Brave, or Firefox for login-gated or age-restricted content.
 - **Browser extension (Chrome / Edge / Brave):**
-  - Floating **Download** button on supported video pages and large `<video>` players (debounced `MutationObserver`, no polling).
+  - **Download** button pinned to the top-right corner of the video player (follows scroll/resize; debounced `MutationObserver`, no polling).
   - Captures direct `.mp4`, `.webm`, `.m3u8` (HLS), and `.mpd` (DASH) streams from network traffic with `Referer` + `User-Agent` forwarding (`chrome.storage.session` backed).
   - Sends downloads to the local desktop bridge (`127.0.0.1:47892`, restricted to browser extension origins).
 - **Visual queue, history & system tray:** Reorder/remove queued items, play or reveal completed files from persistent history, and optionally minimize to the system tray.
@@ -130,12 +133,15 @@ For personal use with content you own or have permission to download. Please res
 
 ### Özellikler
 - **Çoklu platform:** YouTube, YouTube Shorts, TikTok, Instagram ve `yt-dlp` destekli 1000+ site.
+- **Hızlı HLS/DASH indirme:** `Paralel parça` ayarı (1-16, varsayılan 8) akış parçalarını aynı anda indirir.
 - **Format ve kalite:** MP4 (`En İyi`, `2160p (4K)`, `1440p`, `1080p`, `720p`, `480p`, `360p`), MP3 (`128k` / `192k` / `320k` + kapak resmi ve metadata gömme) ve kurgu için kayıpsız **WAV**.
 - **Video edit iş akışı:** Zaman aralığı kesit indirme (`Başlangıç` / `Bitiş`) ve Premiere Pro, DaVinci Resolve, CapCut için **Edit Uyumlu (H.264/AAC)** modu.
 - **Altyazı & Önizleme:** İsteğe bağlı TR/EN altyazı indirme ve indirmeden önce başlık, kanal, süre, maksimum çözünürlük veya playlist öğe sayısı önizlemesi (**Bilgi**).
+- **Herhangi bir site:** Özel `yt-dlp` desteği olmayan sayfalar HLS/DASH/MP4 akışları ve oynatıcı iframe'leri için taranır; eklentinin yakaladığı akışlar da denenir, Cloudflare korumalı sayfalar tarayıcı taklidiyle (`curl_cffi`) yeniden denenir. DRM korumalı servisler (Netflix, Disney+ vb.) desteklenmez.
+- **Özel site desteği:** `yt_dlp_plugins/extractor/` klasörüne `yt-dlp` eklentisi ekleyin (`_example_site.py` şablonuna bakın); `.exe` için yanındaki `yt-dlp-plugins/<ad>/yt_dlp_plugins/extractor/` klasörünü kullanın.
 - **Tarayıcı çerezleri:** Giriş veya yaş doğrulaması isteyen içerikler için Chrome, Edge, Brave ve Firefox çerez desteği.
 - **Tarayıcı eklentisi (Chrome / Edge / Brave):**
-  - Desteklenen video sayfalarında ve büyük `<video>` oynatıcılarında sağ altta yüzen **⬇ İndir** butonu (debounced `MutationObserver`, polling yok).
+  - Video oynatıcısının sağ üst köşesine sabitlenen **⬇ İndir** butonu (kaydırma/boyut değişimini takip eder; debounced `MutationObserver`, polling yok).
   - Ağ trafiğinden doğrudan `.mp4`, `.webm`, `.m3u8` (HLS) ve `.mpd` (DASH) akışlarını `Referer` + `User-Agent` ile yakalar (`chrome.storage.session` kalıcı).
   - Tek tıkla yerel masaüstü köprüsüne (`127.0.0.1:47892`, yalnızca tarayıcı eklenti origin'lerine açık) gönderir.
 - **Görsel kuyruk, geçmiş & sistem tepsisi:** Kuyruktaki öğeleri sırala/sil, kalıcı geçmişten tek tıkla **Oynat** / **Klasörde Göster** ve isteğe bağlı sistem tepsisine küçült.
