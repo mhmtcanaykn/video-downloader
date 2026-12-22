@@ -13,6 +13,7 @@ ALLOWED_MEDIA_TYPES = {"mp4", "mp3", "wav"}
 ALLOWED_QUALITIES = {"En İyi", "2160p", "1440p", "1080p", "720p", "480p", "360p"}
 MAX_FALLBACK_STREAMS = 12
 MAX_STREAM_URL_LENGTH = 4096
+MAX_REQUEST_BYTES = 65536
 ALLOWED_ORIGIN_PREFIXES = (
     "chrome-extension://",
     "moz-extension://",
@@ -77,12 +78,39 @@ class LocalBridgeServer:
         callback = self._on_download_request
 
         class BridgeHandler(BaseHTTPRequestHandler):
+            # A client that announces a body and never sends it must not tie
+            # up a handler thread for ever.
+            timeout = 5
+            _body_read = False
+
             def log_message(self, format: str, *args: object) -> None:
                 pass
+
+            def _drain_body(self) -> None:
+                """Read and discard an unread request body.
+
+                Closing a socket with unread data makes Windows send RST
+                instead of FIN, which can abort the client before it reads our
+                error reply (WinError 10053/10054).
+                """
+                if self._body_read:
+                    return
+                self._body_read = True
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                except (TypeError, ValueError):
+                    return
+                if 0 < length <= MAX_REQUEST_BYTES:
+                    try:
+                        self.rfile.read(length)
+                    except OSError:
+                        pass
 
             def _send_json(
                 self, status_code: int, payload: dict, origin: Optional[str] = None
             ) -> None:
+                if status_code >= 400:
+                    self._drain_body()
                 body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 self.send_response(status_code)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -146,13 +174,14 @@ class LocalBridgeServer:
 
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
-                    if length <= 0 or length > 65536:
+                    if length <= 0 or length > MAX_REQUEST_BYTES:
                         self._send_json(
                             400,
                             {"error": "Geçersiz istek boyutu."},
                             origin=origin or None,
                         )
                         return
+                    self._body_read = True
                     raw = self.rfile.read(length)
                     data = json.loads(raw.decode("utf-8"))
                     if not isinstance(data, dict):
