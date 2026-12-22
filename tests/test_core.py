@@ -502,6 +502,7 @@ class TestAppHelpers(unittest.TestCase):
         self.assertEqual(cfg["concurrent_fragments"], 8)
         self.assertEqual(cfg["parallel_downloads"], 2)
         self.assertEqual(cfg["rate_limit_mbps"], 0)
+        self.assertTrue(cfg["panel_expanded"])
 
     def test_settings_clamps_parallel_and_rate_limit(self) -> None:
         import tempfile

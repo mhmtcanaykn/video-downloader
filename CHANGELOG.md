@@ -6,7 +6,16 @@ All notable changes to this project are documented here.
 ### Added
 - **Simultaneous downloads:** New `Simultaneous downloads` setting (1-4, default 2) runs several queue items at once. The Queue tab lists running downloads with their own progress bar and cancel button; the main bar shows the average. *Cancel* still stops everything and empties the queue.
 - **Speed limit:** New `Total speed limit` setting (Unlimited, 1-50 MB/s), split evenly between the download slots. While a limit is set, HLS/DASH segments are fetched one at a time, because `yt-dlp` applies the limit to each segment thread separately.
+- **Compact view:** The History · Queue · Log panel folds away with one click; the window then shrinks to the link and options card and grows again when Settings or Advanced options open. The choice is remembered.
 - **Extension links while busy:** A link sent from the extension without auto-start now fills the link field even while downloads are running.
+
+### Changed
+- **New visual design:** Graphite surfaces with a single violet accent, Segoe UI type, bordered cards, neutral dropdowns, a pill-style format selector and tabs, switches instead of checkboxes, soft-tinted status badges, a thinner progress bar, an accent focus ring on text fields and the app icon in the header. Design tokens live in `ui_theme.py`.
+- **Lighter at idle and in the tray:** `yt-dlp` (and `curl_cffi` through it) is imported on the first preview or download instead of at launch: about 11 MB less RAM and 0.2 s faster startup. CustomTkinter's OS-theme and DPI checks run once a second instead of every 30/100 ms.
+- **History in pages:** History shows 10 entries at a time with a *Show more* button, and is built after the window appears; search runs when typing pauses. With a full 100-entry history, startup drops from about 8 s to 1.5 s, RAM from 78 MB to 55 MB, and the post-launch CPU burst is gone.
+
+### Fixed
+- The save-folder dialog title is now translated.
 
 ## [v1.3.0] - 2026-12-22
 ### Added

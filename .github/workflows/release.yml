@@ -32,7 +32,7 @@ jobs:
 
       - name: Build Windows executable
         run: |
-          pyinstaller --noconsole --onefile --name VideoIndirici --icon assets\icon.ico --add-data "assets;assets" --collect-all customtkinter --collect-all curl_cffi app.py
+          pyinstaller --noconsole --onefile --name VideoIndirici --icon assets\icon.ico --add-data "assets;assets" --collect-all customtkinter --collect-all curl_cffi --copy-metadata yt-dlp app.py
 
       - name: Package browser extension
         shell: pwsh

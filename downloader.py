@@ -13,10 +13,39 @@ from html.parser import HTMLParser
 from typing import Callable, Optional
 from urllib.parse import urljoin, urlparse
 
-import yt_dlp
-from yt_dlp.networking import Request
-from yt_dlp.networking.exceptions import HTTPError
-from yt_dlp.utils import DownloadError, download_range_func, sanitize_filename
+import importlib
+
+
+class _LazyModule:
+    """Stand-in that imports the real module on first attribute access.
+
+    Importing yt-dlp (and curl_cffi through it) costs ~0.3 s and ~18 MB, so
+    it is deferred until a preview or download actually needs it. That keeps
+    startup fast and the idle / tray footprint small.
+    """
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+
+    def __getattr__(self, attr: str):
+        return getattr(importlib.import_module(self._name), attr)
+
+
+yt_dlp = _LazyModule("yt_dlp")
+
+
+def __getattr__(name: str):
+    # Keeps `downloader.DownloadError` working for callers without forcing
+    # the yt-dlp import at module load.
+    if name == "DownloadError":
+        return _download_error()
+    raise AttributeError(name)
+
+
+def _download_error() -> type:
+    from yt_dlp.utils import DownloadError
+
+    return DownloadError
 
 APP_VERSION = "1.3.0"
 SPONSORBLOCK_CATEGORIES = ("sponsor", "intro", "outro", "selfpromo")
@@ -509,6 +538,9 @@ def _fetch_page_html(url: str, ydl_opts: dict) -> str:
         if k in ("http_headers", "cookiesfrombrowser", "impersonate", "quiet", "logger")
     }
     opts["quiet"] = True
+    from yt_dlp.networking import Request
+    from yt_dlp.networking.exceptions import HTTPError
+
     with yt_dlp.YoutubeDL(opts) as ydl:
         try:
             with ydl.urlopen(Request(url)) as resp:
@@ -578,6 +610,8 @@ def _order_fallbacks(
 
 
 def _title_outtmpl(output_dir: str, title: str) -> str:
+    from yt_dlp.utils import sanitize_filename
+
     safe = sanitize_filename(title, restricted=False).strip()[:120] or "video"
     safe = safe.replace("%", "%%")
     # Stream ids are often long tokens; a short prefix still avoids collisions.
@@ -618,7 +652,7 @@ def _extract_info(url: str, ydl_opts: dict) -> dict:
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             return ydl.extract_info(url, download=False) or {}
-    except DownloadError as exc:
+    except _download_error() as exc:
         if not (_needs_impersonation(str(exc)) and is_impersonation_available()):
             raise
     with yt_dlp.YoutubeDL(_with_impersonation(ydl_opts)) as ydl:
@@ -658,7 +692,7 @@ def fetch_media_info(
 
     try:
         info = _extract_info(clean_url, ydl_opts)
-    except DownloadError as exc:
+    except _download_error() as exc:
         if not _is_recoverable_error(str(exc)):
             raise
         try:
@@ -846,6 +880,8 @@ def download_media(
         ydl_opts["concurrent_fragment_downloads"] = 1
 
     if has_clip:
+        from yt_dlp.utils import download_range_func
+
         ydl_opts["download_ranges"] = download_range_func(
             None, [(effective_start, effective_end)]
         )
@@ -919,7 +955,7 @@ def download_media(
     try:
         run(ydl_opts, url)
         return last_filepath or options.output_dir
-    except DownloadError as exc:
+    except _download_error() as exc:
         first_error = exc
     if download_started or (cancel_event and cancel_event.is_set()):
         raise first_error
@@ -931,7 +967,7 @@ def download_media(
             try:
                 run(_with_impersonation(ydl_opts), url)
                 return last_filepath or options.output_dir
-            except DownloadError as exc:
+            except _download_error() as exc:
                 first_error = exc
             if download_started:
                 raise first_error
@@ -983,7 +1019,7 @@ def download_media(
         try:
             run(cand_opts, candidate)
             return last_filepath or options.output_dir
-        except DownloadError as exc:
+        except _download_error() as exc:
             if download_started:
                 raise
             log(f"Aday başarısız: {_strip_ansi(str(exc))[:200]}")
