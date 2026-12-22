@@ -18,7 +18,7 @@ from yt_dlp.networking import Request
 from yt_dlp.networking.exceptions import HTTPError
 from yt_dlp.utils import DownloadError, download_range_func, sanitize_filename
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 SPONSORBLOCK_CATEGORIES = ("sponsor", "intro", "outro", "selfpromo")
 # HLS/DASH fragments fetched at once. yt-dlp's default of 1 leaves most of the
 # bandwidth idle because every small segment waits for its own round trip.

@@ -3,6 +3,8 @@
 All notable changes to this project are documented here.
 
 ## [Unreleased]
+
+## [v1.3.0] - 2026-12-22
 ### Added
 - **Any-site downloads:** When no `yt-dlp` extractor supports a page, the app scans its HTML (`<video>`/`<source>`, `og:video`, inline-script stream URLs, player iframes) and tries the streams it finds, HLS/DASH first.
 - **Extension stream fallback:** The ⬇ button and the popup's page download send the streams the extension captured in that tab; the app tries them, with each stream's real `Referer`/`Origin`, if the page itself cannot be extracted.
