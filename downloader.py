@@ -47,7 +47,8 @@ def _download_error() -> type:
 
     return DownloadError
 
-APP_VERSION = "1.3.0"
+
+APP_VERSION = "1.4.0"
 SPONSORBLOCK_CATEGORIES = ("sponsor", "intro", "outro", "selfpromo")
 # HLS/DASH fragments fetched at once. yt-dlp's default of 1 leaves most of the
 # bandwidth idle because every small segment waits for its own round trip.

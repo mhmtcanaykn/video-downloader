@@ -3,6 +3,8 @@
 All notable changes to this project are documented here.
 
 ## [Unreleased]
+
+## [v1.4.0] - 2026-12-22
 ### Added
 - **Simultaneous downloads:** New `Simultaneous downloads` setting (1-4, default 2) runs several queue items at once. The Queue tab lists running downloads with their own progress bar and cancel button; the main bar shows the average. *Cancel* still stops everything and empties the queue.
 - **Speed limit:** New `Total speed limit` setting (Unlimited, 1-50 MB/s), split evenly between the download slots. While a limit is set, HLS/DASH segments are fetched one at a time, because `yt-dlp` applies the limit to each segment thread separately.
