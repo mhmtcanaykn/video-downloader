@@ -36,6 +36,42 @@ def clamp_concurrent_fragments(value: object) -> int:
     return max(MIN_CONCURRENT_FRAGMENTS, min(MAX_CONCURRENT_FRAGMENTS, number))
 
 
+# Queue items downloaded at the same time.
+DEFAULT_PARALLEL_DOWNLOADS = 2
+MIN_PARALLEL_DOWNLOADS = 1
+MAX_PARALLEL_DOWNLOADS = 4
+# Total bandwidth limit choices in MB/s (MiB/s); 0 means unlimited.
+RATE_LIMIT_CHOICES_MBPS = (0, 1, 2, 5, 10, 20, 50)
+
+
+def clamp_parallel_downloads(value: object) -> int:
+    """Coerce a user/settings value into the supported 1-4 range."""
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        return DEFAULT_PARALLEL_DOWNLOADS
+    return max(MIN_PARALLEL_DOWNLOADS, min(MAX_PARALLEL_DOWNLOADS, number))
+
+
+def clamp_rate_limit_mbps(value: object) -> int:
+    """Return a supported MB/s choice, or 0 (unlimited) for anything else."""
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        return 0
+    return number if number in RATE_LIMIT_CHOICES_MBPS else 0
+
+
+def per_download_rate_limit(total_mbps: int, parallel_downloads: int) -> int:
+    """Bytes/sec for one download so that all parallel slots together stay
+    within the total limit. 0 means unlimited."""
+    total = clamp_rate_limit_mbps(total_mbps)
+    if total <= 0:
+        return 0
+    slots = clamp_parallel_downloads(parallel_downloads)
+    return (total * 1024 * 1024) // slots
+
+
 class DownloadCancelled(Exception):
     """Raised when the user cancels an active download."""
 
@@ -67,6 +103,8 @@ class DownloadOptions:
     # Browser tab title, used to name files saved from raw stream URLs when the
     # page itself cannot be read (e.g. behind an anti-bot wall).
     page_title: str = ""
+    # Speed limit for this download in bytes/sec; 0 means unlimited.
+    rate_limit: int = 0
 
 
 @dataclass
@@ -799,6 +837,13 @@ def download_media(
         cookies_from_browser=options.cookies_from_browser,
         origin=options.origin,
     )
+
+    if options.rate_limit > 0:
+        ydl_opts["ratelimit"] = options.rate_limit
+        # yt-dlp applies the limit to each fragment thread on its own, so N
+        # parallel fragments would reach N times the limit. Fetch them one at
+        # a time to keep the total within what the user asked for.
+        ydl_opts["concurrent_fragment_downloads"] = 1
 
     if has_clip:
         ydl_opts["download_ranges"] = download_range_func(

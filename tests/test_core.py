@@ -411,6 +411,52 @@ class TestAnySiteSupport(unittest.TestCase):
             self.assertEqual(downloaded[-1][1]["concurrent_fragment_downloads"], expected)
         os.rmdir(out)
 
+    def test_clamp_parallel_downloads_and_rate_limit(self) -> None:
+        clamp = downloader.clamp_parallel_downloads
+        self.assertEqual(clamp(3), 3)
+        self.assertEqual(clamp(0), 1)
+        self.assertEqual(clamp(9), 4)
+        self.assertEqual(clamp("x"), downloader.DEFAULT_PARALLEL_DOWNLOADS)
+        rate = downloader.clamp_rate_limit_mbps
+        self.assertEqual(rate(5), 5)
+        self.assertEqual(rate("10"), 10)
+        self.assertEqual(rate(7), 0)
+        self.assertEqual(rate(None), 0)
+
+    def test_per_download_rate_limit_splits_total(self) -> None:
+        share = downloader.per_download_rate_limit
+        self.assertEqual(share(0, 2), 0)
+        self.assertEqual(share(10, 1), 10 * 1024 * 1024)
+        self.assertEqual(share(10, 2), 5 * 1024 * 1024)
+        self.assertEqual(share(1, 4), 1024 * 1024 // 4)
+
+    def test_download_rate_limit_forces_single_fragment(self) -> None:
+        downloaded: list[tuple[str, dict]] = []
+        fake = self._fake_ydl(set(), downloaded)
+        out = os.path.join(os.path.dirname(__file__), "_tmp_out")
+        with patch.object(downloader.yt_dlp, "YoutubeDL", fake), patch.object(
+            downloader, "is_ffmpeg_available", return_value=True
+        ):
+            downloader.download_media(
+                downloader.DownloadOptions(
+                    url="https://cdn.example/v.m3u8", output_dir=out,
+                    concurrent_fragments=8, rate_limit=2 * 1024 * 1024,
+                )
+            )
+            limited = downloaded[-1][1]
+            downloader.download_media(
+                downloader.DownloadOptions(
+                    url="https://cdn.example/v.m3u8", output_dir=out,
+                    concurrent_fragments=8,
+                )
+            )
+            unlimited = downloaded[-1][1]
+        os.rmdir(out)
+        self.assertEqual(limited["ratelimit"], 2 * 1024 * 1024)
+        self.assertEqual(limited["concurrent_fragment_downloads"], 1)
+        self.assertNotIn("ratelimit", unlimited)
+        self.assertEqual(unlimited["concurrent_fragment_downloads"], 8)
+
     def test_download_reraises_when_nothing_found(self) -> None:
         page = "https://movies.example/film/10"
         fake = self._fake_ydl({page}, [])
@@ -454,6 +500,27 @@ class TestAppHelpers(unittest.TestCase):
         self.assertFalse(cfg["sponsorblock"])
         self.assertEqual(cfg["language"], "tr")
         self.assertEqual(cfg["concurrent_fragments"], 8)
+        self.assertEqual(cfg["parallel_downloads"], 2)
+        self.assertEqual(cfg["rate_limit_mbps"], 0)
+
+    def test_settings_clamps_parallel_and_rate_limit(self) -> None:
+        import tempfile
+
+        for stored, expected in (
+            ({"parallel_downloads": 3, "rate_limit_mbps": 5}, (3, 5)),
+            ({"parallel_downloads": 99, "rate_limit_mbps": 7}, (4, 0)),
+            ({"parallel_downloads": "x", "rate_limit_mbps": "y"}, (2, 0)),
+        ):
+            with tempfile.NamedTemporaryFile(
+                "w", suffix=".json", delete=False, encoding="utf-8"
+            ) as f:
+                json.dump(stored, f)
+            try:
+                with patch.object(app, "_get_settings_path", return_value=f.name):
+                    cfg = app.load_settings("C:/Downloads")
+            finally:
+                os.remove(f.name)
+            self.assertEqual((cfg["parallel_downloads"], cfg["rate_limit_mbps"]), expected)
 
     def test_settings_clamps_concurrent_fragments(self) -> None:
         import tempfile

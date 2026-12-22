@@ -10,6 +10,7 @@ import sys
 import threading
 import urllib.request
 from collections import deque
+from dataclasses import dataclass, field
 from datetime import datetime
 from tkinter import PhotoImage, filedialog
 
@@ -31,13 +32,20 @@ from downloader import (
     ALLOWED_AUDIO_BITRATES,
     ALLOWED_COOKIE_BROWSERS,
     DEFAULT_CONCURRENT_FRAGMENTS,
+    DEFAULT_PARALLEL_DOWNLOADS,
     MAX_CONCURRENT_FRAGMENTS,
+    MAX_PARALLEL_DOWNLOADS,
     MIN_CONCURRENT_FRAGMENTS,
+    MIN_PARALLEL_DOWNLOADS,
+    RATE_LIMIT_CHOICES_MBPS,
     DownloadCancelled,
     DownloadOptions,
     MediaInfo,
     ProgressInfo,
     clamp_concurrent_fragments,
+    clamp_parallel_downloads,
+    clamp_rate_limit_mbps,
+    per_download_rate_limit,
     detect_platform,
     download_media,
     fetch_media_info,
@@ -127,6 +135,8 @@ def load_settings(default_output_dir: str) -> dict:
         "edit_compatible": False,
         "audio_bitrate": "192",
         "concurrent_fragments": DEFAULT_CONCURRENT_FRAGMENTS,
+        "parallel_downloads": DEFAULT_PARALLEL_DOWNLOADS,
+        "rate_limit_mbps": 0,
         "minimize_to_tray": False,
         "language": "tr",
         "theme": "dark",
@@ -160,6 +170,10 @@ def load_settings(default_output_dir: str) -> dict:
     concurrent_fragments = clamp_concurrent_fragments(
         raw.get("concurrent_fragments", DEFAULT_CONCURRENT_FRAGMENTS)
     )
+    parallel_downloads = clamp_parallel_downloads(
+        raw.get("parallel_downloads", DEFAULT_PARALLEL_DOWNLOADS)
+    )
+    rate_limit_mbps = clamp_rate_limit_mbps(raw.get("rate_limit_mbps", 0))
     minimize_to_tray = bool(raw.get("minimize_to_tray", False))
     language = str(raw.get("language") or "tr").lower().strip()
     if language not in SUPPORTED_LANGUAGES:
@@ -179,6 +193,8 @@ def load_settings(default_output_dir: str) -> dict:
         "edit_compatible": edit_compatible,
         "audio_bitrate": audio_bitrate,
         "concurrent_fragments": concurrent_fragments,
+        "parallel_downloads": parallel_downloads,
+        "rate_limit_mbps": rate_limit_mbps,
         "minimize_to_tray": minimize_to_tray,
         "language": language,
         "theme": theme,
@@ -193,6 +209,21 @@ def save_settings(data: dict) -> None:
             json.dump(data, f, ensure_ascii=False, indent=2)
     except Exception:
         pass
+
+
+@dataclass
+class _DownloadJob:
+    """One running download and the widgets that show its progress."""
+
+    job_id: int
+    options: DownloadOptions
+    cancel_event: threading.Event = field(default_factory=threading.Event)
+    percent: float = 0.0
+    message: str = ""
+    speed: str = ""
+    eta: str = ""
+    row_bar: object | None = None
+    row_label: object | None = None
 
 
 class VideoDownloaderApp(ctk.CTk):
@@ -216,7 +247,8 @@ class VideoDownloaderApp(ctk.CTk):
         self.history_items: list[dict] = load_history()
         self._is_closing = False
         self._tray_icon = None
-        self._current_options: DownloadOptions | None = None
+        self._jobs: dict[int, _DownloadJob] = {}
+        self._next_job_id = 1
         self._last_failed_options: DownloadOptions | None = None
         self._preview_thumb_image = None
         self._log_line_count = 0
@@ -224,8 +256,6 @@ class VideoDownloaderApp(ctk.CTk):
         self._preview_after_id: str | None = None
         self._last_previewed_url = ""
         self._tab_names: dict[str, str] = {}
-        self.cancel_event = threading.Event()
-        self.is_downloading = False
         self.download_queue: deque[DownloadOptions] = deque()
 
         self.bridge = LocalBridgeServer(
@@ -242,6 +272,14 @@ class VideoDownloaderApp(ctk.CTk):
 
     def _t(self, key: str, **kwargs: object) -> str:
         return tr(self.lang, key, **kwargs)
+
+    @property
+    def is_downloading(self) -> bool:
+        return bool(self._jobs)
+
+    @property
+    def _slots_full(self) -> bool:
+        return len(self._jobs) >= self._get_parallel_downloads()
 
     def _format_labels(self) -> dict[str, str]:
         return {
@@ -330,6 +368,12 @@ class VideoDownloaderApp(ctk.CTk):
 
         self.bitrate_label.configure(text=self._t("bitrate_label"))
         self.fragments_label.configure(text=self._t("fragments_label"))
+        self.parallel_label.configure(text=self._t("parallel_label"))
+        self.rate_label.configure(text=self._t("rate_label"))
+        cur_rate = self.settings.get("rate_limit_mbps", 0)
+        r_map = self._rate_labels()
+        self.rate_menu.configure(values=list(r_map.values()))
+        self.rate_menu.set(r_map.get(cur_rate, r_map[0]))
         self.clip_label.configure(text=self._t("clip_label"))
         self.clip_hint_label.configure(text=self._t("clip_hint"))
         self.edit_compat_check.configure(text=self._t("edit_compat"))
@@ -350,7 +394,7 @@ class VideoDownloaderApp(ctk.CTk):
         self.cookie_menu.set(c_rev.get(cur_cookie, self._t("cookie_none")))
 
         self.download_btn.configure(
-            text=self._t("queue_add") if self.is_downloading else self._t("download_start")
+            text=self._t("queue_add") if self._slots_full else self._t("download_start")
         )
         self.retry_btn.configure(text=self._t("retry_btn"))
         self.cancel_btn.configure(text=self._t("cancel_btn"))
@@ -755,6 +799,34 @@ class VideoDownloaderApp(ctk.CTk):
         )
         self.cookie_menu.pack(side="left")
 
+        speed_frame = ctk.CTkFrame(self.advanced_frame, fg_color="transparent")
+        speed_frame.pack(fill="x", pady=6)
+        self.parallel_label = ctk.CTkLabel(speed_frame, text=self._t("parallel_label"))
+        self.parallel_label.pack(side="left", padx=(0, 6))
+        self.parallel_menu = ctk.CTkOptionMenu(
+            speed_frame,
+            values=[
+                str(n)
+                for n in range(MIN_PARALLEL_DOWNLOADS, MAX_PARALLEL_DOWNLOADS + 1)
+            ],
+            width=64,
+            command=self._on_parallel_change,
+        )
+        self.parallel_menu.set(str(self.settings["parallel_downloads"]))
+        self.parallel_menu.pack(side="left", padx=(0, 16))
+
+        self.rate_label = ctk.CTkLabel(speed_frame, text=self._t("rate_label"))
+        self.rate_label.pack(side="left", padx=(0, 6))
+        r_map = self._rate_labels()
+        self.rate_menu = ctk.CTkOptionMenu(
+            speed_frame,
+            values=list(r_map.values()),
+            width=110,
+            command=lambda _val: self._save_current_settings(),
+        )
+        self.rate_menu.set(r_map[self.settings["rate_limit_mbps"]])
+        self.rate_menu.pack(side="left")
+
         flags_frame = ctk.CTkFrame(self.advanced_frame, fg_color="transparent")
         flags_frame.pack(fill="x", pady=(6, 0))
 
@@ -1021,6 +1093,28 @@ class VideoDownloaderApp(ctk.CTk):
     def _get_concurrent_fragments(self) -> int:
         return clamp_concurrent_fragments(self.fragments_menu.get())
 
+    def _get_parallel_downloads(self) -> int:
+        return clamp_parallel_downloads(self.parallel_menu.get())
+
+    def _rate_labels(self) -> dict[int, str]:
+        return {
+            mbps: (self._t("rate_unlimited") if mbps == 0 else f"{mbps} MB/s")
+            for mbps in RATE_LIMIT_CHOICES_MBPS
+        }
+
+    def _get_rate_limit_mbps(self) -> int:
+        selected = self.rate_menu.get()
+        for mbps, label in self._rate_labels().items():
+            if label == selected:
+                return mbps
+        return 0
+
+    def _on_parallel_change(self, _value: str) -> None:
+        self._save_current_settings()
+        # A higher limit can start waiting items right away.
+        self._fill_slots()
+        self._sync_busy_ui()
+
     def _sync_format_controls(self, format_label: str) -> None:
         rev = {v: k for k, v in self._format_labels().items()}
         media_type = rev.get(format_label, "mp4")
@@ -1043,6 +1137,8 @@ class VideoDownloaderApp(ctk.CTk):
             "edit_compatible": bool(self.edit_compat_var.get()),
             "audio_bitrate": self._get_audio_bitrate(),
             "concurrent_fragments": self._get_concurrent_fragments(),
+            "parallel_downloads": self._get_parallel_downloads(),
+            "rate_limit_mbps": self._get_rate_limit_mbps(),
             "minimize_to_tray": bool(self.minimize_to_tray_var.get()),
             "language": self.lang,
             "theme": self.theme,
@@ -1106,12 +1202,7 @@ class VideoDownloaderApp(ctk.CTk):
             concurrent_fragments=self._get_concurrent_fragments(),
         )
 
-        if self.is_downloading:
-            if not auto_start:
-                self._append_log(
-                    f"Aktif indirme sürüyor; sadece link aktarımı kuyruğa eklenmedi: {url}"
-                )
-                return
+        if auto_start and self._slots_full:
             self.download_queue.append(options)
             queue_len = len(self.download_queue)
             self._append_log(
@@ -1162,8 +1253,11 @@ class VideoDownloaderApp(ctk.CTk):
     def _refresh_queue_view(self) -> None:
         for child in self.queue_scroll.winfo_children():
             child.destroy()
+        for job in self._jobs.values():
+            job.row_bar = None
+            job.row_label = None
 
-        if not self.download_queue:
+        if not self.download_queue and not self._jobs:
             ctk.CTkLabel(
                 self.queue_scroll,
                 text=self._t("queue_empty"),
@@ -1171,6 +1265,48 @@ class VideoDownloaderApp(ctk.CTk):
                 text_color=("gray40", "gray65"),
             ).pack(anchor="w", padx=8, pady=8)
             return
+
+        heading_font = ctk.CTkFont(size=11, weight="bold")
+        if self._jobs:
+            ctk.CTkLabel(
+                self.queue_scroll,
+                text=self._t("queue_active_heading", count=len(self._jobs)),
+                font=heading_font,
+            ).pack(anchor="w", padx=8, pady=(4, 0))
+        for job in self._jobs.values():
+            row = ctk.CTkFrame(self.queue_scroll)
+            row.pack(fill="x", padx=4, pady=3)
+            row.grid_columnconfigure(0, weight=1)
+            label = ctk.CTkLabel(
+                row,
+                text=self._job_row_text(job),
+                font=ctk.CTkFont(size=11),
+                anchor="w",
+            )
+            label.grid(row=0, column=0, padx=(8, 6), pady=(5, 0), sticky="ew")
+            bar = ctk.CTkProgressBar(row, height=6)
+            bar.set(job.percent)
+            bar.grid(row=1, column=0, padx=(8, 6), pady=(2, 6), sticky="ew")
+            ctk.CTkButton(
+                row,
+                text="✕",
+                width=26,
+                height=24,
+                fg_color="#991b1b",
+                hover_color="#7f1d1d",
+                command=lambda j=job.job_id: self._cancel_job(j),
+            ).grid(row=0, column=1, rowspan=2, padx=(0, 6), pady=4)
+            job.row_label = label
+            job.row_bar = bar
+
+        if not self.download_queue:
+            return
+        if self._jobs:
+            ctk.CTkLabel(
+                self.queue_scroll,
+                text=self._t("queue_waiting_heading", count=len(self.download_queue)),
+                font=heading_font,
+            ).pack(anchor="w", padx=8, pady=(6, 0))
 
         items = list(self.download_queue)
         for idx, opt in enumerate(items):
@@ -1219,6 +1355,17 @@ class VideoDownloaderApp(ctk.CTk):
                 hover_color="#7f1d1d",
                 command=lambda i=idx: self._remove_queue_item(i),
             ).pack(side="left", padx=(2, 0))
+
+    @staticmethod
+    def _job_row_text(job: _DownloadJob) -> str:
+        opt = job.options
+        parts = [f"{opt.media_type.upper()} ({opt.quality})"]
+        if job.message:
+            parts.append(job.message)
+        if job.speed:
+            parts.append(job.speed)
+        text = "  •  ".join(parts) + f"  •  {opt.url}"
+        return text[:95] + ("…" if len(text) > 95 else "")
 
     def _move_queue_item(self, index: int, delta: int) -> None:
         items = list(self.download_queue)
@@ -1666,8 +1813,7 @@ class VideoDownloaderApp(ctk.CTk):
             msg += f" ({skipped} skipped)"
         self._append_log(msg)
         self._update_queue_status()
-        if not self.is_downloading:
-            self._process_next_in_queue()
+        self._fill_slots()
 
     def _on_format_change(self, value: str) -> None:
         self._sync_format_controls(value)
@@ -1724,16 +1870,15 @@ class VideoDownloaderApp(ctk.CTk):
         self.log_box.configure(state="disabled")
         self._log_line_count = 0
 
-    def _set_busy(self, busy: bool) -> None:
-        self.is_downloading = busy
+    def _sync_busy_ui(self) -> None:
+        busy = self.is_downloading
         self.download_btn.configure(
-            text=self._t("queue_add") if busy else self._t("download_start"),
+            text=self._t("queue_add") if self._slots_full else self._t("download_start"),
             state="normal",
         )
         self.cancel_btn.configure(state="normal" if busy else "disabled")
         if busy:
             self.cancel_btn.grid()
-            self._set_retry_visible(False)
         else:
             self.cancel_btn.grid_remove()
         self._update_queue_status()
@@ -1791,7 +1936,7 @@ class VideoDownloaderApp(ctk.CTk):
             concurrent_fragments=self._get_concurrent_fragments(),
         )
 
-        if self.is_downloading:
+        if self._slots_full:
             self.download_queue.append(options)
             queue_len = len(self.download_queue)
             self._append_log(f"Kuyruğa eklendi (#{queue_len}): {url}")
@@ -1801,15 +1946,25 @@ class VideoDownloaderApp(ctk.CTk):
         self._begin_download(options)
 
     def _begin_download(self, options: DownloadOptions) -> None:
-        self._current_options = options
-        self.cancel_event.clear()
-        self.progress_bar.set(0)
-        self._set_busy(True)
+        # The limit is read when the download starts, so queued items follow
+        # the current setting. Each slot gets an equal share of the total.
+        options.rate_limit = per_download_rate_limit(
+            self._get_rate_limit_mbps(), self._get_parallel_downloads()
+        )
+        job = _DownloadJob(job_id=self._next_job_id, options=options)
+        self._next_job_id += 1
+        self._jobs[job.job_id] = job
+        if len(self._jobs) == 1:
+            self.progress_bar.set(0)
+        self._sync_busy_ui()
 
         platform_name = detect_platform(options.url)
-        self.status_label.configure(
-            text=self._t("status_preparing", platform=platform_name)
-        )
+        if len(self._jobs) == 1:
+            self.status_label.configure(
+                text=self._t("status_preparing", platform=platform_name)
+            )
+        else:
+            self._refresh_aggregate_status()
         clip_info = (
             f" | Kesit {options.clip_start or '0'}-{options.clip_end or self._t('clip_end_default')}"
             if (options.clip_start or options.clip_end)
@@ -1818,9 +1973,14 @@ class VideoDownloaderApp(ctk.CTk):
         self._append_log(
             f"Başlatıldı ({platform_name} | {options.media_type.upper()} | {options.quality}{clip_info}): {options.url}"
         )
+        if options.rate_limit:
+            self._append_log(
+                f"Hız sınırı: bu indirme için {options.rate_limit / (1024 * 1024):.1f} MB/s"
+                " (parçalar sırayla indirilir)."
+            )
 
         worker = threading.Thread(
-            target=self._run_download_worker, args=(options,), daemon=True
+            target=self._run_download_worker, args=(job,), daemon=True
         )
         worker.start()
 
@@ -1830,101 +1990,145 @@ class VideoDownloaderApp(ctk.CTk):
         opts = self._last_failed_options
         self._last_failed_options = None
         self._set_retry_visible(False)
-        if self.is_downloading:
+        if self._slots_full:
             self.download_queue.append(opts)
             self._append_log(f"Tekrar denemek için kuyruğa eklendi: {opts.url}")
             self._update_queue_status()
             return
-        self.url_var.set(opts.url)
+        if not self.is_downloading:
+            self.url_var.set(opts.url)
         self._begin_download(opts)
 
     def _cancel_download(self) -> None:
-        if self.is_downloading:
-            self.cancel_event.set()
-            self.status_label.configure(text=self._t("status_cancelling"))
+        """Cancel every running download and empty the queue."""
+        if not self._jobs:
+            return
+        cleared = len(self.download_queue)
+        self.download_queue.clear()
+        for job in self._jobs.values():
+            job.cancel_event.set()
+        self.status_label.configure(text=self._t("status_cancelling"))
+        if cleared:
+            self._append_log(
+                f"İptal isteği gönderildi (kuyruktaki {cleared} öğe temizlendi)."
+            )
+        else:
             self._append_log("İptal isteği gönderildi.")
+        self._update_queue_status()
 
-    def _run_download_worker(self, options: DownloadOptions) -> None:
+    def _cancel_job(self, job_id: int) -> None:
+        """Cancel one running download; the queue keeps going."""
+        job = self._jobs.get(job_id)
+        if job is None or job.cancel_event.is_set():
+            return
+        job.cancel_event.set()
+        self._append_log(f"İptal isteği gönderildi: {job.options.url}")
+
+    def _run_download_worker(self, job: _DownloadJob) -> None:
+        job_id = job.job_id
+
         def on_progress(info: ProgressInfo) -> None:
-            self._safe_after(self._handle_progress, info)
+            self._safe_after(self._handle_progress, job_id, info)
 
         def on_log(msg: str) -> None:
             self._safe_after(self._append_log, msg)
 
         try:
             saved_path = download_media(
-                options=options,
+                options=job.options,
                 on_progress=on_progress,
                 on_log=on_log,
-                cancel_event=self.cancel_event,
+                cancel_event=job.cancel_event,
             )
-            self._safe_after(self._on_download_success, saved_path)
+            self._safe_after(self._on_download_success, job_id, saved_path)
         except DownloadCancelled:
-            self._safe_after(self._on_download_cancelled)
+            self._safe_after(self._on_download_cancelled, job_id)
         except Exception as exc:
-            self._safe_after(self._on_download_error, str(exc))
+            self._safe_after(self._on_download_error, job_id, str(exc))
 
-    def _handle_progress(self, info: ProgressInfo) -> None:
-        self.progress_bar.set(info.percent)
-        parts = [info.message]
-        if info.speed:
-            parts.append(self._t("speed_prefix", speed=info.speed))
-        if info.eta:
-            parts.append(self._t("eta_prefix", eta=info.eta))
+    def _handle_progress(self, job_id: int, info: ProgressInfo) -> None:
+        job = self._jobs.get(job_id)
+        if job is None:
+            return
+        job.percent = info.percent
+        job.message = info.message
+        job.speed = info.speed
+        job.eta = info.eta
+        if job.row_bar is not None:
+            job.row_bar.set(info.percent)
+        if job.row_label is not None:
+            job.row_label.configure(text=self._job_row_text(job))
+        self._refresh_aggregate_status()
+
+    def _refresh_aggregate_status(self) -> None:
+        """Main bar and status line: one download as before, several as an
+        average with a count."""
+        jobs = list(self._jobs.values())
+        if not jobs:
+            return
+        if len(jobs) == 1:
+            job = jobs[0]
+            if not job.message:
+                return  # keep the "preparing" text until progress arrives
+            self.progress_bar.set(job.percent)
+            parts = [job.message]
+            if job.speed:
+                parts.append(self._t("speed_prefix", speed=job.speed))
+            if job.eta:
+                parts.append(self._t("eta_prefix", eta=job.eta))
+        else:
+            avg = sum(j.percent for j in jobs) / len(jobs)
+            self.progress_bar.set(avg)
+            parts = [self._t("status_multi", count=len(jobs), percent=f"{avg * 100:.0f}")]
         if self.download_queue:
             parts.append(self._t("queue_prefix", count=len(self.download_queue)))
         self.status_label.configure(text="  |  ".join(parts))
 
-    def _process_next_in_queue(self) -> None:
-        if self.download_queue:
+    def _fill_slots(self) -> None:
+        """Start waiting queue items until every parallel slot is busy."""
+        while self.download_queue and not self._slots_full:
             next_options = self.download_queue.popleft()
-            self.url_var.set(next_options.url)
-            fmt_map = self._format_labels()
-            fmt_label = fmt_map.get(next_options.media_type, fmt_map["mp4"])
-            self.format_seg.set(fmt_label)
-            self._sync_format_controls(fmt_label)
-            self.quality_menu.set(self._quality_display(next_options.quality))
+            if not self._jobs:
+                # Show the item in the form, as with a single download.
+                self.url_var.set(next_options.url)
+                fmt_map = self._format_labels()
+                fmt_label = fmt_map.get(next_options.media_type, fmt_map["mp4"])
+                self.format_seg.set(fmt_label)
+                self._sync_format_controls(fmt_label)
+                self.quality_menu.set(self._quality_display(next_options.quality))
             self._begin_download(next_options)
 
-    def _on_download_success(self, saved_path: str) -> None:
-        self.progress_bar.set(1.0)
-        completed_opts = self._current_options
-        self._current_options = None
-        self._last_failed_options = None
-        self._set_retry_visible(False)
-        self._set_busy(False)
-        name = os.path.basename(saved_path)
-        self.status_label.configure(text=self._t("status_done", name=name))
-        self._append_log(f"İndirme tamamlandı: {saved_path}")
-        self._record_history(saved_path, completed_opts)
-        self._process_next_in_queue()
+    def _after_job_ended(self, idle_status: str, idle_progress: float) -> None:
+        self._fill_slots()
+        self._sync_busy_ui()
+        if self._jobs:
+            self._refresh_aggregate_status()
+        else:
+            self.progress_bar.set(idle_progress)
+            self.status_label.configure(text=idle_status)
 
-    def _on_download_cancelled(self) -> None:
-        self.progress_bar.set(0)
-        self._current_options = None
-        cleared = len(self.download_queue)
-        self.download_queue.clear()
-        self._set_busy(False)
-        self.status_label.configure(text=self._t("status_cancelled"))
-        if cleared:
-            self._append_log(
-                f"İndirme iptal edildi (kuyruktaki {cleared} öğe temizlendi)."
-            )
+    def _on_download_success(self, job_id: int, saved_path: str) -> None:
+        job = self._jobs.pop(job_id, None)
+        name = os.path.basename(saved_path)
+        self._append_log(f"İndirme tamamlandı: {saved_path}")
+        self._record_history(saved_path, job.options if job else None)
+        self._after_job_ended(self._t("status_done", name=name), 1.0)
+
+    def _on_download_cancelled(self, job_id: int) -> None:
+        job = self._jobs.pop(job_id, None)
+        if job is not None:
+            self._append_log(f"İndirme iptal edildi: {job.options.url}")
         else:
             self._append_log("İndirme iptal edildi.")
+        self._after_job_ended(self._t("status_cancelled"), 0.0)
 
-    def _on_download_error(self, error_msg: str) -> None:
-        self.progress_bar.set(0)
-        failed_opts = self._current_options
-        self._current_options = None
-        if failed_opts is not None:
-            self._last_failed_options = failed_opts
-        self._set_busy(False)
-        if failed_opts is not None:
+    def _on_download_error(self, job_id: int, error_msg: str) -> None:
+        job = self._jobs.pop(job_id, None)
+        if job is not None:
+            self._last_failed_options = job.options
             self._set_retry_visible(True)
-        self.status_label.configure(text=self._t("status_failed"))
         self._append_log(f"İndirme hatası: {error_msg}")
-        self._process_next_in_queue()
+        self._after_job_ended(self._t("status_failed"), 0.0)
 
     def _minimize_to_tray(self) -> None:
         if not TRAY_AVAILABLE or pystray is None or PILImage is None:
@@ -1984,7 +2188,8 @@ class VideoDownloaderApp(ctk.CTk):
         self._is_closing = True
         self._save_current_settings()
         self._stop_tray()
-        self.cancel_event.set()
+        for job in self._jobs.values():
+            job.cancel_event.set()
         self.download_queue.clear()
         self.bridge.stop()
         self.destroy()

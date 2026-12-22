@@ -17,6 +17,7 @@ A desktop video/audio downloader powered by `yt-dlp` and `CustomTkinter`, paired
 ### Features
 - **Multi-platform support:** YouTube, YouTube Shorts, TikTok, Instagram, and 1000+ `yt-dlp` supported sites.
 - **Fast HLS/DASH downloads:** `Parallel parts` setting (1-16, default 8) fetches stream segments concurrently.
+- **Simultaneous downloads & speed limit:** Run 1-4 queue items at once (default 2), each with its own progress bar and cancel button in the Queue tab. An optional total speed limit (1-50 MB/s) is shared evenly between the slots; while it is on, stream segments are fetched one at a time so the total stays within the limit.
 - **Format & quality options:** MP4 (`Best`, `2160p (4K)`, `1440p`, `1080p`, `720p`, `480p`, `360p`), MP3 (`128k` / `192k` / `320k` with cover art & metadata), and lossless **WAV** for video editors.
 - **Video editing workflow:** Time-range clipping (`Start` / `End` timestamps) and **Edit Compatible (H.264/AAC)** mode for Premiere Pro, DaVinci Resolve, and CapCut.
 - **Subtitles & metadata preview:** Optional TR/EN subtitle download and non-blocking pre-download preview (title, uploader, duration, max resolution, or playlist item count).
@@ -105,7 +106,6 @@ node --check browser-extension/popup.js
 5. Open a Pull Request describing the change and how you tested it.
 
 **Roadmap / Good First Contributions**
-- Parallel downloads and bandwidth rate limiting.
 - Optional automatic clipboard URL monitoring.
 - Dynamic bridge port configuration in UI.
 - macOS / Linux native app packaging.
@@ -134,6 +134,7 @@ For personal use with content you own or have permission to download. Please res
 ### Özellikler
 - **Çoklu platform:** YouTube, YouTube Shorts, TikTok, Instagram ve `yt-dlp` destekli 1000+ site.
 - **Hızlı HLS/DASH indirme:** `Paralel parça` ayarı (1-16, varsayılan 8) akış parçalarını aynı anda indirir.
+- **Eşzamanlı indirme & hız sınırı:** Kuyruktan aynı anda 1-4 öğe indirilir (varsayılan 2); her birinin Kuyruk sekmesinde kendi ilerleme çubuğu ve iptal düğmesi vardır. İsteğe bağlı toplam hız sınırı (1-50 MB/s) indirmeler arasında eşit paylaşılır; sınır açıkken akış parçaları sırayla indirilir, böylece toplam hız sınırı aşmaz.
 - **Format ve kalite:** MP4 (`En İyi`, `2160p (4K)`, `1440p`, `1080p`, `720p`, `480p`, `360p`), MP3 (`128k` / `192k` / `320k` + kapak resmi ve metadata gömme) ve kurgu için kayıpsız **WAV**.
 - **Video edit iş akışı:** Zaman aralığı kesit indirme (`Başlangıç` / `Bitiş`) ve Premiere Pro, DaVinci Resolve, CapCut için **Edit Uyumlu (H.264/AAC)** modu.
 - **Altyazı & Önizleme:** İsteğe bağlı TR/EN altyazı indirme ve indirmeden önce başlık, kanal, süre, maksimum çözünürlük veya playlist öğe sayısı önizlemesi (**Bilgi**).
@@ -203,7 +204,6 @@ python -m unittest discover -s tests -v
 5. Değişikliği ve nasıl test ettiğinizi açıklayan bir Pull Request açın.
 
 **Yol Haritası / Katkı Fikirleri**
-- Paralel indirme ve bant genişliği hız sınırı.
 - İsteğe bağlı otomatik pano URL izleme.
 - Arayüzden dinamik köprü portu seçimi.
 - macOS / Linux yerel uygulama paketleme.
