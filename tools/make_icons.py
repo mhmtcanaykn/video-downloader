@@ -2,120 +2,130 @@
 
 Run from the project root:  python tools/make_icons.py
 
-Large sizes show a play triangle with a green download badge. At 24 px and
-below the badge would be a blur, so those sizes use a single bold arrow.
-Every icon is drawn at 1024 px and downscaled for clean anti-aliasing.
+The mark is a rounded, downward-pointing play triangle resting on a
+baseline: "media" and "download" in one shape. It is simple enough to stay
+legible at 16 px, so every size uses the same drawing. The background is a
+violet squircle that matches the app's accent colour (see ui_theme.py).
+Everything is drawn on a 1024 px canvas and downscaled for clean edges.
 """
 
 from __future__ import annotations
 
+import math
 import os
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 S = 1024  # master canvas size
 
-TOP_LEFT = (59, 130, 246)  # blue-500
-BOTTOM_RIGHT = (67, 56, 202)  # indigo-700
-BADGE = (34, 197, 94)  # green-500
+TOP = (142, 128, 255)  # light violet
+BOTTOM = (84, 62, 226)  # deep indigo-violet
 WHITE = (255, 255, 255, 255)
 
 
+def _squircle_mask(size: int, radius_ratio: float = 0.235) -> Image.Image:
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (0, 0, size - 1, size - 1), radius=int(size * radius_ratio), fill=255
+    )
+    return mask
+
+
 def _background() -> Image.Image:
-    """Rounded square with a diagonal blue-to-indigo gradient."""
-    gradient = Image.new("RGBA", (S, S))
-    px = gradient.load()
+    """Vertical-diagonal violet gradient with a soft top highlight."""
+    grad = Image.new("RGB", (S, S))
+    px = grad.load()
     for y in range(S):
         for x in range(S):
-            t = (x + y) / (2 * (S - 1))
-            px[x, y] = tuple(
-                round(a + (b - a) * t) for a, b in zip(TOP_LEFT, BOTTOM_RIGHT)
-            ) + (255,)
-    mask = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(mask).rounded_rectangle(
-        (0, 0, S - 1, S - 1), radius=int(S * 0.225), fill=255
-    )
+            # Mostly vertical, slightly diagonal.
+            t = min(1.0, max(0.0, (0.8 * y + 0.2 * x) / (S - 1)))
+            t = t * t * (3 - 2 * t)  # smoothstep for a gentler midtone
+            px[x, y] = tuple(round(a + (b - a) * t) for a, b in zip(TOP, BOTTOM))
+    img = grad.convert("RGBA")
+
+    # Soft light from the top edge gives the tile some depth.
+    glow = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(glow).ellipse((-S * 0.3, -S * 0.75, S * 1.3, S * 0.45), fill=70)
+    glow = glow.filter(ImageFilter.GaussianBlur(S * 0.08))
+    img = Image.composite(Image.new("RGBA", (S, S), WHITE), img, glow)
+
     out = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    out.paste(gradient, (0, 0), mask)
+    out.paste(img, (0, 0), _squircle_mask(S))
     return out
 
 
-def _rounded_triangle(draw: ImageDraw.ImageDraw, pts: list[tuple[float, float]], r: float) -> None:
-    """Filled triangle with rounded corners: polygon plus a thick curved outline."""
-    draw.polygon(pts, fill=WHITE)
-    draw.line(pts + [pts[0]], fill=WHITE, width=int(r * 2), joint="curve")
-    for x, y in pts:
-        draw.ellipse((x - r, y - r, x + r, y + r), fill=WHITE)
+def _rounded_polygon(pts: list[tuple[float, float]], r: float, steps: int = 24) -> list[tuple[float, float]]:
+    """Polygon outline with every corner replaced by a circular arc of radius r."""
+    out: list[tuple[float, float]] = []
+    n = len(pts)
+    for i in range(n):
+        p0, p1, p2 = pts[i - 1], pts[i], pts[(i + 1) % n]
+        v1 = (p0[0] - p1[0], p0[1] - p1[1])
+        v2 = (p2[0] - p1[0], p2[1] - p1[1])
+        l1, l2 = math.hypot(*v1), math.hypot(*v2)
+        u1 = (v1[0] / l1, v1[1] / l1)
+        u2 = (v2[0] / l2, v2[1] / l2)
+        angle = math.acos(max(-1.0, min(1.0, u1[0] * u2[0] + u1[1] * u2[1])))
+        dist = r / math.tan(angle / 2)
+        a = (p1[0] + u1[0] * dist, p1[1] + u1[1] * dist)
+        b = (p1[0] + u2[0] * dist, p1[1] + u2[1] * dist)
+        bis = (u1[0] + u2[0], u1[1] + u2[1])
+        bl = math.hypot(*bis)
+        centre_dist = r / math.sin(angle / 2)
+        c = (p1[0] + bis[0] / bl * centre_dist, p1[1] + bis[1] / bl * centre_dist)
+        start = math.atan2(a[1] - c[1], a[0] - c[0])
+        end = math.atan2(b[1] - c[1], b[0] - c[0])
+        sweep = end - start
+        while sweep > math.pi:
+            sweep -= 2 * math.pi
+        while sweep < -math.pi:
+            sweep += 2 * math.pi
+        for k in range(steps + 1):
+            t = start + sweep * k / steps
+            out.append((c[0] + r * math.cos(t), c[1] + r * math.sin(t)))
+    return out
 
 
-def _arrow(draw: ImageDraw.ImageDraw, cx: float, top: float, bottom: float, w: float, color) -> None:
-    """Down arrow: shaft from ``top`` and a head ending at ``bottom``."""
-    head_h = (bottom - top) * 0.5
-    shaft_w = w * 0.38
+def _mark(draw: ImageDraw.ImageDraw, color) -> None:
+    """Down-pointing play triangle above a pill-shaped baseline."""
+    tri = [(S * 0.265, S * 0.235), (S * 0.735, S * 0.235), (S * 0.50, S * 0.600)]
+    draw.polygon(_rounded_polygon(tri, S * 0.07), fill=color)
     draw.rounded_rectangle(
-        (cx - shaft_w / 2, top, cx + shaft_w / 2, bottom - head_h + 2),
-        radius=shaft_w * 0.3,
-        fill=color,
-    )
-    draw.polygon(
-        [(cx - w / 2, bottom - head_h), (cx + w / 2, bottom - head_h), (cx, bottom)],
-        fill=color,
+        (S * 0.265, S * 0.680, S * 0.735, S * 0.775), radius=S * 0.0475, fill=color
     )
 
 
-def detailed_icon() -> Image.Image:
-    bg = _background()
-    img = bg.copy()
-    d = ImageDraw.Draw(img)
-
-    # Play triangle, up and left of centre to leave room for the badge.
-    _rounded_triangle(
-        d,
-        [(S * 0.28, S * 0.21), (S * 0.28, S * 0.65), (S * 0.64, S * 0.43)],
-        r=S * 0.04,
-    )
-
-    # Download badge. A gap of background colour (not a white ring) keeps it
-    # visually separate from the triangle.
-    cx, cy, rad = S * 0.73, S * 0.73, S * 0.19
-    gap = S * 0.045
-    cut = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(cut).ellipse(
-        (cx - rad - gap, cy - rad - gap, cx + rad + gap, cy + rad + gap), fill=255
-    )
-    img.paste(bg, (0, 0), cut)
-    d = ImageDraw.Draw(img)
-    d.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), fill=BADGE + (255,))
-    _arrow(d, cx, cy - rad * 0.55, cy + rad * 0.58, rad * 0.95, WHITE)
-    return img
-
-
-def simple_icon() -> Image.Image:
+def master_icon() -> Image.Image:
     img = _background()
-    d = ImageDraw.Draw(img)
-    _arrow(d, S / 2, S * 0.17, S * 0.70, S * 0.62, WHITE)
-    # Tray line under the arrow.
-    d.rounded_rectangle((S * 0.20, S * 0.77, S * 0.80, S * 0.87), radius=S * 0.05, fill=WHITE)
-    return img
+    # A faint shadow under the mark lifts it off the gradient.
+    shadow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    _mark(ImageDraw.Draw(shadow), (30, 16, 90, 90))
+    shadow = shadow.transform(
+        (S, S), Image.AFFINE, (1, 0, 0, 0, 1, -S * 0.018)
+    ).filter(ImageFilter.GaussianBlur(S * 0.02))
+    img = Image.alpha_composite(img, shadow)
+    # Keep the shadow inside the tile.
+    clipped = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    clipped.paste(img, (0, 0), _squircle_mask(S))
+    _mark(ImageDraw.Draw(clipped), WHITE)
+    return clipped
 
 
-def render(size: int, detailed: Image.Image, simple: Image.Image) -> Image.Image:
-    source = detailed if size > 24 else simple
-    return source.resize((size, size), Image.LANCZOS)
+def render(master: Image.Image, size: int) -> Image.Image:
+    return master.resize((size, size), Image.LANCZOS)
 
 
 def main() -> None:
-    detailed = detailed_icon()
-    simple = simple_icon()
-
+    master = master_icon()
     assets = os.path.join(ROOT, "assets")
     ext_icons = os.path.join(ROOT, "browser-extension", "icons")
 
-    render(256, detailed, simple).save(os.path.join(assets, "icon.png"))
+    render(master, 512).save(os.path.join(assets, "logo.png"))
+    render(master, 256).save(os.path.join(assets, "icon.png"))
 
-    ico_sizes = [16, 24, 32, 48, 64, 128, 256]
-    frames = [render(n, detailed, simple) for n in ico_sizes]
+    ico_sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
+    frames = [render(master, n) for n in ico_sizes]
     frames[-1].save(
         os.path.join(assets, "icon.ico"),
         format="ICO",
@@ -123,8 +133,8 @@ def main() -> None:
         append_images=frames[:-1],
     )
 
-    for n in (16, 48, 128):
-        render(n, detailed, simple).save(os.path.join(ext_icons, f"icon{n}.png"))
+    for n in (16, 32, 48, 128):
+        render(master, n).save(os.path.join(ext_icons, f"icon{n}.png"))
 
     print("Icons written to assets/ and browser-extension/icons/")
 

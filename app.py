@@ -54,6 +54,7 @@ from downloader import (
     parse_timestamp_to_seconds,
 )
 from i18n import LANGUAGE_CODES, SUPPORTED_LANGUAGES, tr
+import icons
 import ui_theme as ui
 
 QUALITY_VALUES_CANONICAL = ["En İyi", "2160p", "1440p", "1080p", "720p", "480p", "360p"]
@@ -497,6 +498,8 @@ class VideoDownloaderApp(ctk.CTk):
         self.settings_btn = ctk.CTkButton(
             header_frame,
             text=self._t("settings_btn"),
+            image=icons.get("settings"),
+            compound="left",
             width=112,
             height=32,
             command=self._toggle_settings,
@@ -564,7 +567,9 @@ class VideoDownloaderApp(ctk.CTk):
         ytdlp_ver = _ytdlp_version()
         self.update_ytdlp_btn = ctk.CTkButton(
             status_row,
-            text=f"yt-dlp {ytdlp_ver} ↻",
+            text=f"yt-dlp {ytdlp_ver}",
+            image=icons.get("refresh", 13),
+            compound="left",
             width=130,
             height=26,
             font=ctk.CTkFont(size=11),
@@ -599,6 +604,8 @@ class VideoDownloaderApp(ctk.CTk):
         self.batch_btn = ctk.CTkButton(
             url_top,
             text=self._t("batch_btn"),
+            image=icons.get("plus", 14),
+            compound="left",
             width=90,
             height=24,
             font=ctk.CTkFont(size=11),
@@ -625,13 +632,16 @@ class VideoDownloaderApp(ctk.CTk):
         self.url_entry.bind("<Return>", lambda _event: self._start_download())
 
         self.clear_btn = ctk.CTkButton(
-            url_row, text="✕", width=44, height=44, command=self._clear_url, **secondary
+            url_row, text="", image=icons.get("close", 18), width=44, height=44,
+            command=self._clear_url, **secondary
         )
         self.clear_btn.grid(row=0, column=1, padx=(6, 0))
 
         self.paste_btn = ctk.CTkButton(
             url_row,
             text=self._t("paste_btn"),
+            image=icons.get("paste"),
+            compound="left",
             width=90,
             height=44,
             command=self._paste_url,
@@ -642,6 +652,8 @@ class VideoDownloaderApp(ctk.CTk):
         self.download_btn = ctk.CTkButton(
             url_row,
             text=self._t("download_start"),
+            image=icons.get("download", 18, ui.ON_ACCENT, 2.4),
+            compound="left",
             width=136,
             height=44,
             font=ui.font(14, "bold"),
@@ -669,6 +681,8 @@ class VideoDownloaderApp(ctk.CTk):
         self.info_btn = ctk.CTkButton(
             preview_frame,
             text=self._t("info_btn"),
+            image=icons.get("refresh", 14),
+            compound="left",
             width=70,
             height=24,
             font=ctk.CTkFont(size=11),
@@ -729,6 +743,8 @@ class VideoDownloaderApp(ctk.CTk):
         self.browse_btn = ctk.CTkButton(
             folder_row,
             text=self._t("browse_btn"),
+            image=icons.get("folder"),
+            compound="left",
             width=80,
             height=32,
             command=self._choose_folder,
@@ -739,6 +755,8 @@ class VideoDownloaderApp(ctk.CTk):
         self.open_dir_btn = ctk.CTkButton(
             folder_row,
             text=self._t("open_btn"),
+            image=icons.get("external"),
+            compound="left",
             width=80,
             height=32,
             command=self._open_folder,
@@ -749,6 +767,8 @@ class VideoDownloaderApp(ctk.CTk):
         self.advanced_btn = ctk.CTkButton(
             main_card,
             text=self._t("advanced_show"),
+            image=icons.get("chevron_right", 14, ui.TEXT_MUTED),
+            compound="left",
             height=26,
             anchor="w",
             **ui.ghost_button(),
@@ -917,6 +937,8 @@ class VideoDownloaderApp(ctk.CTk):
         self.cancel_btn = ctk.CTkButton(
             progress_frame,
             text=self._t("cancel_btn"),
+            image=icons.get("stop", 14, ui.ON_ACCENT, 2.4),
+            compound="left",
             width=88,
             height=30,
             fg_color=ui.DANGER_SOLID,
@@ -930,6 +952,8 @@ class VideoDownloaderApp(ctk.CTk):
         self.retry_btn = ctk.CTkButton(
             progress_frame,
             text=self._t("retry_btn"),
+            image=icons.get("retry", 14, ui.ON_ACCENT, 2.4),
+            compound="left",
             width=100,
             height=30,
             fg_color=ui.WARN_SOLID,
@@ -953,6 +977,8 @@ class VideoDownloaderApp(ctk.CTk):
         self.panel_btn = ctk.CTkButton(
             self,
             text=self._panel_button_text(),
+            image=self._panel_button_icon(),
+            compound="left",
             height=26,
             anchor="w",
             font=ui.font(12),
@@ -999,6 +1025,8 @@ class VideoDownloaderApp(ctk.CTk):
         self.clear_history_btn = ctk.CTkButton(
             hist_toolbar,
             text=self._t("history_clear"),
+            image=icons.get("trash", 13),
+            compound="left",
             width=110,
             command=self._clear_history,
             **small_btn,
@@ -1013,6 +1041,8 @@ class VideoDownloaderApp(ctk.CTk):
         self.clear_queue_btn = ctk.CTkButton(
             queue_tab,
             text=self._t("queue_clear"),
+            image=icons.get("trash", 13),
+            compound="left",
             width=136,
             state="disabled",
             command=self._clear_queue,
@@ -1028,6 +1058,8 @@ class VideoDownloaderApp(ctk.CTk):
         self.clear_log_btn = ctk.CTkButton(
             log_tab,
             text=self._t("clear_log_btn"),
+            image=icons.get("trash", 13),
+            compound="left",
             width=94,
             command=self._clear_log,
             **small_btn,
@@ -1037,6 +1069,10 @@ class VideoDownloaderApp(ctk.CTk):
         self.log_box.grid(row=1, column=0, sticky="nsew")
 
         self.bottom_tabs.set(self._tab_names["history"])
+
+    def _panel_button_icon(self) -> ctk.CTkImage:
+        name = "chevron_down" if self._panel_expanded else "chevron_right"
+        return icons.get(name, 14, ui.TEXT_MUTED)
 
     def _panel_button_text(self) -> str:
         return self._t("panel_hide" if self._panel_expanded else "panel_show")
@@ -1051,7 +1087,9 @@ class VideoDownloaderApp(ctk.CTk):
     def _apply_panel_state(self) -> None:
         """Show the History/Queue/Log panel, or hide it and shrink the window
         to the remaining content for a compact view."""
-        self.panel_btn.configure(text=self._panel_button_text())
+        self.panel_btn.configure(
+            text=self._panel_button_text(), image=self._panel_button_icon()
+        )
         if self._panel_expanded:
             self.bottom_tabs.grid()
             self.grid_rowconfigure(5, weight=1)
@@ -1086,10 +1124,16 @@ class VideoDownloaderApp(ctk.CTk):
     def _toggle_advanced(self) -> None:
         if self.advanced_frame.winfo_ismapped():
             self.advanced_frame.grid_remove()
-            self.advanced_btn.configure(text=self._t("advanced_show"))
+            self.advanced_btn.configure(
+                text=self._t("advanced_show"),
+                image=icons.get("chevron_right", 14, ui.TEXT_MUTED),
+            )
         else:
             self.advanced_frame.grid()
-            self.advanced_btn.configure(text=self._t("advanced_hide"))
+            self.advanced_btn.configure(
+                text=self._t("advanced_hide"),
+                image=icons.get("chevron_down", 14, ui.TEXT_MUTED),
+            )
         self._fit_compact_height()
 
     def _load_header_icon(self) -> ctk.CTkImage | None:
@@ -1140,7 +1184,7 @@ class VideoDownloaderApp(ctk.CTk):
 
     def _on_ytdlp_updated(self, ok: bool, detail: str) -> None:
         ytdlp_ver = _ytdlp_version()
-        self.update_ytdlp_btn.configure(state="normal", text=f"yt-dlp {ytdlp_ver} ↻")
+        self.update_ytdlp_btn.configure(state="normal", text=f"yt-dlp {ytdlp_ver}")
         if ok:
             self._append_log(
                 f"yt-dlp güncellendi ({detail}). Yeni sürüm için uygulamayı yeniden başlatın."
@@ -1389,7 +1433,8 @@ class VideoDownloaderApp(ctk.CTk):
             bar.grid(row=1, column=0, padx=(8, 6), pady=(2, 6), sticky="ew")
             ctk.CTkButton(
                 row,
-                text="✕",
+                text="",
+                image=icons.get("close", 14, ui.DANGER),
                 width=26,
                 height=24,
                 **ui.ghost_button(ui.DANGER, ui.DANGER_SOFT),
@@ -1431,7 +1476,8 @@ class VideoDownloaderApp(ctk.CTk):
 
             ctk.CTkButton(
                 btns,
-                text="↑",
+                text="",
+                image=icons.get("arrow_up", 14),
                 width=26,
                 height=24,
                 **ui.ghost_button(ui.TEXT),
@@ -1440,7 +1486,8 @@ class VideoDownloaderApp(ctk.CTk):
             ).pack(side="left", padx=2)
             ctk.CTkButton(
                 btns,
-                text="↓",
+                text="",
+                image=icons.get("arrow_down", 14),
                 width=26,
                 height=24,
                 **ui.ghost_button(ui.TEXT),
@@ -1449,7 +1496,8 @@ class VideoDownloaderApp(ctk.CTk):
             ).pack(side="left", padx=2)
             ctk.CTkButton(
                 btns,
-                text="✕",
+                text="",
+                image=icons.get("close", 14, ui.DANGER),
                 width=26,
                 height=24,
                 **ui.ghost_button(ui.DANGER, ui.DANGER_SOFT),
@@ -1590,6 +1638,8 @@ class VideoDownloaderApp(ctk.CTk):
             ctk.CTkButton(
                 btns,
                 text=self._t("play_btn"),
+                image=icons.get("play", 12, ui.ON_ACCENT),
+                compound="left",
                 width=54,
                 height=26,
                 font=ctk.CTkFont(size=11),
@@ -1598,6 +1648,8 @@ class VideoDownloaderApp(ctk.CTk):
             ctk.CTkButton(
                 btns,
                 text=self._t("reveal_btn"),
+                image=icons.get("folder", 13),
+                compound="left",
                 width=102,
                 height=26,
                 font=ctk.CTkFont(size=11),
