@@ -36,6 +36,8 @@ A desktop video/audio downloader powered by `yt-dlp` and `CustomTkinter`, paired
   - **Download** button pinned to the top-right corner of the video player (follows scroll/resize; debounced `MutationObserver`, no polling).
   - Captures direct `.mp4`, `.webm`, `.m3u8` (HLS), and `.mpd` (DASH) streams from network traffic with `Referer` + `User-Agent` forwarding (`chrome.storage.session` backed).
   - Sends downloads to the local desktop bridge (`127.0.0.1:47892`, restricted to browser extension origins).
+- **Settings → Appearance:** Pick an accent, panel corners, opacity and animations. Mica and Acrylic require Windows 11 22H2 or later with transparency enabled. A solid theme is available on all platforms.
+- **Mini window:** Drag to move, click to expand and click the details to open Queue. The × hides it for this batch without cancelling downloads. Disable it in Appearance to keep titles off screen. Queue cards show available artwork, transfer size, speed and remaining time.
 - **Visual queue, history & system tray:** Reorder/remove queued items, play or reveal completed files from persistent history, and optionally minimize to the system tray.
 - **Playlist support:** Optional full playlist download with `[index/total]` progress tracking.
 - **In-app `yt-dlp` updater:** One-click engine update from the app header.
@@ -153,6 +155,8 @@ For personal use with content you own or have permission to download. Please res
   - Video oynatıcısının sağ üst köşesine sabitlenen **⬇ İndir** butonu (kaydırma/boyut değişimini takip eder; debounced `MutationObserver`, polling yok).
   - Ağ trafiğinden doğrudan `.mp4`, `.webm`, `.m3u8` (HLS) ve `.mpd` (DASH) akışlarını `Referer` + `User-Agent` ile yakalar (`chrome.storage.session` kalıcı).
   - Tek tıkla yerel masaüstü köprüsüne (`127.0.0.1:47892`, yalnızca tarayıcı eklenti origin'lerine açık) gönderir.
+- **Ayarlar → Görünüm:** Vurgu rengini, köşeleri, opaklığı ve animasyonları ayarla. Mica ve Acrylic için Windows 11 22H2 veya üzeri ve açık saydamlık efektleri gerekir. Düz tema tüm platformlarda kullanılabilir.
+- **Mini pencere:** Sürükleyerek taşı, tıklayarak genişlet ve ayrıntılardan Kuyruk sekmesini aç. × düğmesi indirmeleri durdurmadan o grup için pencereyi gizler. Başlıkların ekranda görünmesini istemiyorsan Görünüm ayarlarından kapat. Kuyruk kartlarında varsa kapak, aktarım boyutu, hız ve kalan süre görünür.
 - **Görsel kuyruk, geçmiş & sistem tepsisi:** Kuyruktaki öğeleri sırala/sil, kalıcı geçmişten tek tıkla **Oynat** / **Klasörde Göster** ve isteğe bağlı sistem tepsisine küçült.
 - **Playlist desteği:** İsteğe bağlı tüm oynatma listesini `[index/toplam]` ilerleme sayacıyla indirme.
 - **Uygulama içi güncelleme:** Üst çubuktan tek tıkla `yt-dlp` güncelleme.

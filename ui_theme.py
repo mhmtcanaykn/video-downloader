@@ -13,18 +13,17 @@ import customtkinter as ctk
 
 # ── Palette ──────────────────────────────────────────────────────────────
 # Light and dark tints for the individual floating panels.
-BG = ("#E5E8F6", "#101123")
-SURFACE = ("#F9FAFF", "#1B2137")
-SOURCE = ("#F8F5FF", "#26223F")
-DOCK = ("#F2F2FF", "#212542")
-SURFACE_2 = ("#E9EBF8", "#333750")
-INPUT = ("#EAEBF6", "#363650")
-BORDER = ("#CFD3E8", "#3D405C")
-BORDER_STRONG = ("#BBC1DB", "#525573")
+BG = ("#E9E8F1", "#141526")
+SURFACE = BG
+DOCK = ("#F4F3F8", "#25243A")
+SURFACE_2 = ("#DEDEE9", "#36364B")
+INPUT = ("#DADAE6", "#303045")
+BORDER = ("#D1D1DF", "#35364D")
+BORDER_STRONG = ("#BBBCCC", "#4D4F67")
 
 TEXT = ("#1B1B34", "#F6F5FF")
 TEXT_MUTED = ("#525771", "#C2C2D8")
-TEXT_FAINT = ("#636881", "#B1B2CC")
+TEXT_FAINT = ("#636881", "#AAA9BC")
 ON_ACCENT = ("#FFFFFF", "#14112A")
 ON_SOLID = ("#FFFFFF", "#FFFFFF")
 
@@ -46,8 +45,8 @@ DANGER_SOLID_HOVER = ("#B91C1C", "#B91C1C")
 SWITCH_OFF = ("#ADB2CC", "#565976")
 
 # Segmented controls: a recessed track with a raised selected pill.
-SEG_TRACK = ("#E4E6F3", "#2C304B")
-SEG_SELECTED = ("#FFFFFF", "#524E79")
+SEG_TRACK = ("#E4E6F3", "#25263B")
+SEG_SELECTED = ("#FFFFFF", "#49475F")
 SEG_HOVER = ("#D9DBEE", "#414460")
 
 RADIUS_CARD = 24
@@ -224,5 +223,8 @@ def badge(kind: str) -> dict:
 
 def add_focus_ring(entry: ctk.CTkEntry) -> None:
     """Tint an entry's border with the accent while it has keyboard focus."""
-    entry.bind("<FocusIn>", lambda _e: entry.configure(border_color=ACCENT), add="+")
+    def highlight(_event):
+        entry.configure(border_color=getattr(entry.winfo_toplevel(), "accent", ACCENT))
+
+    entry.bind("<FocusIn>", highlight, add="+")
     entry.bind("<FocusOut>", lambda _e: entry.configure(border_color=BORDER), add="+")

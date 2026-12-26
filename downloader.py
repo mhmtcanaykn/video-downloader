@@ -160,6 +160,11 @@ class ProgressInfo:
     eta: str = ""
     filename: str = ""
     message: str = ""
+    title: str = ""
+    thumbnail: str = ""
+    total_bytes: int = 0
+    downloaded_bytes: int = 0
+    estimated: bool = False
 
 
 def is_ffmpeg_available() -> bool:
@@ -806,6 +811,11 @@ def download_media(
                     ProgressInfo(
                         status="downloading",
                         percent=percent,
+                        title=str(info_dict.get("title") or ""),
+                        thumbnail=str(info_dict.get("thumbnail") or ""),
+                        total_bytes=int(total),
+                        downloaded_bytes=int(downloaded),
+                        estimated=not bool(data.get("total_bytes")),
                         speed=speed,
                         eta=eta,
                         filename=os.path.basename(filename),

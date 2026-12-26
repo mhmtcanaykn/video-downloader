@@ -109,6 +109,16 @@ def _settings(p: _Pen) -> None:
         p.circle(x, y, 2.2)
 
 
+def _link(p: _Pen) -> None:
+    p.arc(8, 16, 4.5, 45, 225)
+    p.arc(16, 8, 4.5, 225, 405)
+    p.line((4.8, 12.8), (8, 9.6))
+    p.line((11.2, 19.2), (14.4, 16))
+    p.line((12.8, 4.8), (9.6, 8))
+    p.line((19.2, 11.2), (16, 14.4))
+    p.line((9, 15), (15, 9))
+
+
 def _paste(p: _Pen) -> None:
     p.rect(5, 4.5, 19, 21, 2.5)
     p.erase_rect(7.5, 1, 16.5, 8.5)
@@ -185,6 +195,7 @@ def _rotate(p: _Pen) -> None:
 _DRAW: dict[str, Callable[[_Pen], None]] = {
     "download": _download,
     "settings": _settings,
+    "link": _link,
     "paste": _paste,
     "close": _close,
     "refresh": _refresh,
