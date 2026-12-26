@@ -169,9 +169,11 @@ class TransferIsland:
         self.expanded = False
         self.dismissed = False
         self.position = None
+        self.origin = None
         self.last = None
 
     def close(self):
+        self.origin = None
         self.tween.stop()
         if self.window is not None:
             self.window.destroy()
@@ -205,6 +207,8 @@ class TransferIsland:
         self.moved = False
 
     def _drag(self, event):
+        if self.origin is None:
+            return
         x, y, cx, top = self.origin
         dx, dy = event.x_root - x, event.y_root - y
         if abs(dx) + abs(dy) > 4:
@@ -213,6 +217,9 @@ class TransferIsland:
             self._resize(*self.size)
 
     def _up(self, event):
+        if self.origin is None:
+            return
+        self.origin = None
         if self.moved:
             return
         x = event.x / self.scale

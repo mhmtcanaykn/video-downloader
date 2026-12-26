@@ -11,6 +11,21 @@ import downloader
 import i18n
 
 
+class TransferGestureTests(unittest.TestCase):
+    def test_only_one_release_per_press(self):
+        island = desktop_ui.TransferIsland(Mock())
+        island.position, island.size, island.scale = (100, 20), (230, 46), 1
+        island._animate = Mock()
+        event = SimpleNamespace(x_root=100, y_root=20, x=15, y=15)
+        island._drag(event)
+        island._up(event)
+        island._down(event)
+        island._up(event)
+        island._up(event)
+        island._animate.assert_called_once_with()
+        self.assertTrue(island.expanded)
+
+
 class AppearanceTests(unittest.TestCase):
     def test_invalid_settings_fall_back_independently(self):
         defaults = desktop_ui.preferences({})

@@ -3,6 +3,9 @@
 All notable changes to this project are documented here.
 
 ## [Unreleased]
+
+## [v1.5.0] - 2026-12-26
+
 ### Added
 - **Appearance** in Settings offers five accent colours, panel corners, window opacity, optional transitions and Windows 11 system backdrops (Mica or Acrylic).
 - **Floating transfer window** during downloads. Drag to move, click to expand, click the details to open the queue or dismiss it for the current batch.
@@ -12,6 +15,7 @@ All notable changes to this project are documented here.
 - The two-column desktop layout pairs the transfer list with a video preview and download controls. Click a history title to reuse its link or the play icon to open the file. Updated the browser popup and floating download button to match.
 
 ### Fixed
+- The floating transfer window ignores mouse drags and releases that started outside the window.
 - **Bridge error replies:** The bridge reads the request body before answering with an error (wrong `Content-Type`, unknown path, bad origin), so Windows closes the connection cleanly instead of resetting it, and the client gets the error message instead of `WinError 10053`. Bridge connections now time out after 5 seconds when a client stops sending. This also makes `test_requires_json_content_type` stable.
 
 ## [v1.4.0] - 2026-12-22
