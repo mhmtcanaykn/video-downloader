@@ -3,6 +3,8 @@
 All notable changes to this project are documented here.
 
 ## [Unreleased]
+### Changed
+- Grouped link, output and progress controls into rounded panels with light and dark themes. Updated the browser popup and floating download button to match.
 ### Fixed
 - **Bridge error replies:** The bridge reads the request body before answering with an error (wrong `Content-Type`, unknown path, bad origin), so Windows closes the connection cleanly instead of resetting it, and the client gets the error message instead of `WinError 10053`. Bridge connections now time out after 5 seconds when a client stops sending. This also makes `test_requires_json_content_type` stable.
 

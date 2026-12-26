@@ -5,10 +5,14 @@
 }
 
 body {
-  width: 340px;
+  width: 372px;
   padding: 14px;
-  background: #111827;
-  color: #f3f4f6;
+  color-scheme: dark;
+  background:
+    radial-gradient(ellipse at 0 8%, #453783, transparent 62%),
+    radial-gradient(ellipse at 100% 0, #702e53, transparent 55%),
+    radial-gradient(ellipse at 44% 110%, #163c72, transparent 60%), #111124;
+  color: #f6f5ff;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-size: 13px;
 }
@@ -21,7 +25,7 @@ header {
 }
 
 .title {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
 }
 
@@ -32,10 +36,10 @@ header {
 }
 
 .lang-btn {
-  background: #1f2937;
+  background: #19182dcc;
   color: #e5e7eb;
-  border: 1px solid #4b5563;
-  border-radius: 6px;
+  border: 1px solid #ffffff25;
+  border-radius: 11px;
   padding: 2px 7px;
   font-size: 11px;
   font-weight: 700;
@@ -43,7 +47,7 @@ header {
 }
 
 .lang-btn:hover {
-  background: #374151;
+  background: #ffffff24;
 }
 
 .badge {
@@ -64,10 +68,11 @@ header {
 }
 
 .card {
-  background: #1f2937;
-  border: 1px solid #374151;
-  border-radius: 10px;
-  padding: 12px;
+  background: #19182dcc;
+  border: 1px solid #ffffff24;
+  border-radius: 21px;
+  padding: 15px;
+  box-shadow: 0 6px 20px #05051924;
   margin-bottom: 10px;
 }
 
@@ -86,12 +91,12 @@ header {
 
 .platform {
   font-size: 11px;
-  color: #93c5fd;
+  color: #c6bdff;
 }
 
 .url-preview {
   font-size: 11px;
-  color: #9ca3af;
+  color: #c2c2d8;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -106,10 +111,10 @@ header {
 }
 
 select {
-  background: #111827;
+  background: #ffffff12;
   color: #f3f4f6;
-  border: 1px solid #4b5563;
-  border-radius: 6px;
+  border: 1px solid #ffffff25;
+  border-radius: 11px;
   padding: 6px 8px;
   font-size: 12px;
 }
@@ -120,18 +125,18 @@ select:disabled {
 
 .primary-btn {
   width: 100%;
-  padding: 9px;
+  padding: 11px;
   border: none;
-  border-radius: 7px;
-  background: #2563eb;
-  color: #ffffff;
+  border-radius: 18px;
+  background: #998aff;
+  color: #14112a;
   font-weight: 600;
   font-size: 13px;
   cursor: pointer;
 }
 
 .primary-btn:hover {
-  background: #1d4ed8;
+  background: #aea2ff;
 }
 
 .primary-btn:disabled {
@@ -143,7 +148,7 @@ select:disabled {
   margin-top: 8px;
   font-size: 12px;
   min-height: 16px;
-  color: #93c5fd;
+  color: #c6bdff;
 }
 
 .feedback.error {
@@ -164,7 +169,7 @@ select:disabled {
 
 .empty {
   font-size: 11px;
-  color: #9ca3af;
+  color: #c2c2d8;
 }
 
 .stream-item {
@@ -172,8 +177,8 @@ select:disabled {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  background: #111827;
-  border-radius: 6px;
+  background: #ffffff12;
+  border-radius: 11px;
   padding: 6px 8px;
 }
 
@@ -185,12 +190,12 @@ select:disabled {
 .stream-tag {
   font-size: 10px;
   font-weight: 700;
-  color: #60a5fa;
+  color: #c6bdff;
 }
 
 .stream-url {
   font-size: 11px;
-  color: #9ca3af;
+  color: #c2c2d8;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -198,9 +203,9 @@ select:disabled {
 
 .mini-btn {
   border: none;
-  border-radius: 5px;
-  background: #2563eb;
-  color: #fff;
+  border-radius: 12px;
+  background: #998aff;
+  color: #14112a;
   padding: 4px 8px;
   font-size: 11px;
   font-weight: 600;
@@ -208,7 +213,7 @@ select:disabled {
 }
 
 .mini-btn:hover {
-  background: #1d4ed8;
+  background: #aea2ff;
 }
 
 footer {
@@ -223,3 +228,30 @@ footer {
   color: #d1d5db;
   cursor: pointer;
 }
+
+.title, .primary-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.title::before, .primary-btn::before {
+  content: "";
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  background: url("icons/icon32.png") center / contain no-repeat;
+}
+
+.primary-btn { justify-content: center; }
+
+.primary-btn::before {
+  width: 17px;
+  height: 17px;
+  background: currentColor;
+  mask: url("icons/download.svg") center / contain no-repeat;
+}
+
+option { background: #27253f; }
+input { accent-color: #998aff; }
+:focus-visible { outline: 2px solid #c6bdff; outline-offset: 2px; }

@@ -158,55 +158,28 @@
     const shadow = hostEl.attachShadow({ mode: "open" });
     shadow.innerHTML = `
       <style>
-        @keyframes vi-pop {
-          0% { transform: scale(0.6); opacity: 0; }
-          70% { transform: scale(1.08); opacity: 1; }
-          100% { transform: scale(1); }
-        }
-        @keyframes vi-pulse {
-          0% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.65), 0 6px 20px rgba(0, 0, 0, 0.45); }
-          70% { box-shadow: 0 0 0 14px rgba(37, 99, 235, 0), 0 6px 20px rgba(0, 0, 0, 0.45); }
-          100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0), 0 6px 20px rgba(0, 0, 0, 0.45); }
-        }
         button {
           display: flex;
           align-items: center;
           gap: 8px;
-          padding: 12px 22px;
-          border: 2px solid rgba(255, 255, 255, 0.9);
+          padding: 10px 17px;
+          border: 1px solid #ffffff40;
           border-radius: 999px;
-          background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);
-          color: #ffffff;
-          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-          font-size: 16px;
-          font-weight: 700;
-          letter-spacing: 0.2px;
-          text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+          background: rgba(27, 25, 52, .9);
+          backdrop-filter: blur(16px);
+          color: #faf9ff;
+          font: 600 14px "Segoe UI", sans-serif;
           cursor: pointer;
-          /* Pop in, then pulse three times to draw the eye, then stay still. */
-          animation: vi-pop 0.35s ease-out, vi-pulse 1.6s ease-out 0.35s 3;
-          box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-          transition: transform 0.15s ease, filter 0.15s ease;
+          box-shadow: 0 4px 16px #09062250;
+          transition: background 150ms ease;
         }
-        button:hover {
-          transform: scale(1.06);
-          filter: brightness(1.12);
-        }
-        button:active {
-          transform: scale(0.97);
-        }
-        button:focus-visible {
-          outline: 3px solid #facc15;
-          outline-offset: 2px;
-        }
-        button:disabled {
-          cursor: default;
-          animation: none;
-          filter: none;
-          transform: none;
-        }
+        svg { color: #b7aaff; }
+        button:disabled svg { display: none; }
+        button:hover { background: #453b79; }
+        button:focus-visible { outline: 3px solid #b7aaff; outline-offset: 2px; }
+        button:disabled { cursor: default; }
       </style>
-      <button type="button" title="Video İndirici uygulamasına gönder">⬇ İndir</button>
+      <button type="button" title="Video İndirici uygulamasına gönder"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg><span>İndir</span></button>
     `;
 
     buttonEl = shadow.querySelector("button");
@@ -226,7 +199,7 @@
   function handleDownloadClick() {
     if (!buttonEl) return;
     buttonEl.disabled = true;
-    buttonEl.textContent = "Gönderiliyor...";
+    buttonEl.querySelector("span").textContent = "Gönderiliyor...";
 
     chrome.runtime.sendMessage(
       {
@@ -244,13 +217,13 @@
         if (!buttonEl) return;
         if (chrome.runtime.lastError || !response?.ok) {
           const errText = response?.error || "Uygulama kapalı";
-          buttonEl.textContent = errText.includes("kapalı")
+          buttonEl.querySelector("span").textContent = errText.includes("kapalı")
             ? "Uygulama kapalı"
             : "Hata oluştu";
           buttonEl.title = errText;
           buttonEl.style.background = "#b91c1c";
         } else {
-          buttonEl.textContent = "Gönderildi ✓";
+          buttonEl.querySelector("span").textContent = "Gönderildi ✓";
           buttonEl.title = "Video İndirici uygulamasına gönder";
           buttonEl.style.background = "#15803d";
         }
@@ -258,7 +231,8 @@
         setTimeout(() => {
           if (!buttonEl) return;
           buttonEl.disabled = false;
-          buttonEl.textContent = "⬇ İndir";
+          buttonEl.title = "Video İndirici uygulamasına gönder";
+          buttonEl.querySelector("span").textContent = "İndir";
           buttonEl.style.background = "";
         }, 2200);
       }

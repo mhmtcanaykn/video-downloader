@@ -12,43 +12,46 @@ import sys
 import customtkinter as ctk
 
 # ── Palette ──────────────────────────────────────────────────────────────
-# Neutral zinc surfaces with a single violet accent.
-BG = ("#F4F4F7", "#0E0E11")
-SURFACE = ("#FFFFFF", "#17171C")
-SURFACE_2 = ("#F0F0F4", "#202027")
-INPUT = ("#F7F7FA", "#111115")
-BORDER = ("#E3E3EA", "#2A2A33")
-BORDER_STRONG = ("#CFCFD9", "#3A3A46")
+# Light and dark tints for the individual floating panels.
+BG = ("#E5E8F6", "#101123")
+SURFACE = ("#F9FAFF", "#1B2137")
+SOURCE = ("#F8F5FF", "#26223F")
+DOCK = ("#F2F2FF", "#212542")
+SURFACE_2 = ("#E9EBF8", "#333750")
+INPUT = ("#EAEBF6", "#363650")
+BORDER = ("#CFD3E8", "#3D405C")
+BORDER_STRONG = ("#BBC1DB", "#525573")
 
-TEXT = ("#17171C", "#ECECF1")
-TEXT_MUTED = ("#6B6B78", "#8B8B98")
-TEXT_FAINT = ("#A1A1AD", "#5C5C69")
-ON_ACCENT = ("#FFFFFF", "#FFFFFF")
+TEXT = ("#1B1B34", "#F6F5FF")
+TEXT_MUTED = ("#525771", "#C2C2D8")
+TEXT_FAINT = ("#636881", "#B1B2CC")
+ON_ACCENT = ("#FFFFFF", "#14112A")
+ON_SOLID = ("#FFFFFF", "#FFFFFF")
 
-ACCENT = ("#6C5CE7", "#7C6CF6")
-ACCENT_HOVER = ("#5B4BD6", "#6A59EE")
-ACCENT_SOFT = ("#EEEBFD", "#221D40")
+ACCENT = ("#5C48C5", "#998AFF")
+ACCENT_HOVER = ("#4937AE", "#AEA2FF")
+ACCENT_SOFT = ("#E5DFFF", "#3E3669")
 
 SUCCESS = ("#15803D", "#4ADE80")
 SUCCESS_SOFT = ("#DCFCE7", "#12261A")
 WARN = ("#B45309", "#FBBF24")
 WARN_SOFT = ("#FEF3C7", "#2A2110")
-WARN_SOLID = ("#D97706", "#D97706")
+WARN_SOLID = ("#AE5108", "#AE5108")
 WARN_SOLID_HOVER = ("#B45309", "#B45309")
 DANGER = ("#DC2626", "#F87171")
 DANGER_SOFT = ("#FEE2E2", "#2C1517")
 DANGER_SOLID = ("#DC2626", "#DC2626")
 DANGER_SOLID_HOVER = ("#B91C1C", "#B91C1C")
 
-SWITCH_OFF = ("#B4B4C2", "#464652")
+SWITCH_OFF = ("#ADB2CC", "#565976")
 
 # Segmented controls: a recessed track with a raised selected pill.
-SEG_TRACK = ("#E9E9EF", "#1C1C22")
-SEG_SELECTED = ("#FFFFFF", "#33333F")
-SEG_HOVER = ("#DEDEE6", "#272730")
+SEG_TRACK = ("#E4E6F3", "#2C304B")
+SEG_SELECTED = ("#FFFFFF", "#524E79")
+SEG_HOVER = ("#D9DBEE", "#414460")
 
-RADIUS_CARD = 14
-RADIUS_CONTROL = 9
+RADIUS_CARD = 24
+RADIUS_CONTROL = 14
 
 if sys.platform.startswith("win"):
     FONT_FAMILY = "Segoe UI"
@@ -186,11 +189,11 @@ def apply_theme() -> None:
 
 
 def secondary_button() -> dict:
-    """Outlined, low-emphasis button."""
+    """Filled, low-emphasis button."""
     return {
-        "fg_color": "transparent",
-        "hover_color": SURFACE_2,
-        "border_width": 1,
+        "fg_color": SURFACE_2,
+        "hover_color": SEG_HOVER,
+        "border_width": 0,
         "border_color": BORDER_STRONG,
         "text_color": TEXT,
     }
