@@ -10,6 +10,14 @@
 
 ---
 
+## Screenshots
+
+| Dark Theme | Light Theme · Compact View |
+|:---:|:---:|
+| ![Dark theme with the download history open](docs/screenshots/dark.png) | ![Light theme with the history, queue and log panel collapsed](docs/screenshots/light.png) |
+
+---
+
 ## English
 
 A desktop video/audio downloader powered by `yt-dlp` and `CustomTkinter`, paired with an IDM-style Manifest V3 browser extension for one-click downloads from YouTube, YouTube Shorts, TikTok, Instagram, and 1000+ supported sites.
